@@ -284,6 +284,22 @@ export interface IndexDividendBoard {
   reasons: string[];
 }
 
+export interface CffexPositionItem {
+  indexName: string;
+  product: 'IF' | 'IH' | 'IC' | 'IM';
+  status: 'ok' | 'unavailable';
+  tradeDate: string | null;
+  sourceUrl: string;
+  contracts: string[];
+  longPosition: number | null;
+  longChange: number | null;
+  shortPosition: number | null;
+  shortChange: number | null;
+  netPosition: number | null;
+  signal: string;
+  alert: boolean;
+}
+
 export interface FundData {
   updateTime: string;
   week: string;
@@ -934,6 +950,12 @@ export interface FundData {
       status: string;
       low: boolean;
     }>;
+  };
+  cffexPositions?: {
+    requestedDate: string;
+    source: string;
+    note: string;
+    items: CffexPositionItem[];
   };
   dualAxes?: {
     trade_date: string;

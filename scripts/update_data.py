@@ -10,6 +10,8 @@ Batch requests reduce API calls to avoid IP limits.
 import os
 import sys
 import json
+import csv
+import io
 import time
 import statistics
 import hashlib
@@ -5749,6 +5751,148 @@ def _save_json_cache(path, obj):
     os.replace(tmp, path)
 
 
+# ══════════════════════════════════════════════════════════════════
+# 中金所每日前20席位：只作宽基偏空提醒，不参与水温、仓位或排序。
+# ══════════════════════════════════════════════════════════════════
+CFFEX_PRODUCTS = (('IF', '沪深300'), ('IH', '上证50'), ('IC', '中证500'), ('IM', '中证1000'))
+CFFEX_CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                'cache', 'cffex_positions.json')
+CFFEX_SOURCE = '中金所CFFEX每日前20席位持仓排名'
+CFFEX_NOTE = ('前20席位口径，不代表全市场或外资；净持仓=空单-多单（正数净空、负数净多）；'
+              '仅作提醒，不改变第0步水温、参考仓位、开/关窗及宽基排序。'
+              '目标日缺失/异常显示暂无，不用旧日期替代。')
+
+
+def _cffex_source_url(product, target_date):
+    return (f'http://www.cffex.com.cn/sj/ccpm/{target_date[:4]}{target_date[4:6]}/'
+            f'{target_date[6:]}/{product}_1.csv')
+
+
+def _cffex_empty_item(product, index_name, target_date):
+    return {
+        'indexName': index_name, 'product': product, 'status': 'unavailable',
+        'tradeDate': None, 'sourceUrl': _cffex_source_url(product, target_date),
+        'contracts': [], 'longPosition': None, 'longChange': None,
+        'shortPosition': None, 'shortChange': None, 'netPosition': None,
+        'signal': '暂无', 'alert': False,
+    }
+
+
+def _cffex_valid_item(item, product, target_date):
+    """缓存/短评共用严格门槛：旧日期、缺字段或异常数值一律不展示、不触发。"""
+    if not isinstance(item, dict) or item.get('status') != 'ok':
+        return False
+    if item.get('product') != product or item.get('tradeDate') != target_date:
+        return False
+    fields = ('longPosition', 'longChange', 'shortPosition', 'shortChange', 'netPosition')
+    if any(not isinstance(item.get(k), int) or isinstance(item.get(k), bool) for k in fields):
+        return False
+    if item['longPosition'] < 0 or item['shortPosition'] < 0:
+        return False
+    if item['netPosition'] != item['shortPosition'] - item['longPosition']:
+        return False
+    contracts = item.get('contracts')
+    if (not isinstance(contracts, list) or not contracts
+            or any(not isinstance(c, str) or not re.fullmatch(product + r'\d{4}', c) for c in contracts)):
+        return False
+    alert = item['netPosition'] > 0 and item['shortChange'] > 0
+    return item.get('alert') is alert and item.get('signal') == ('偏空提醒' if alert else '无触发')
+
+
+def _parse_cffex_csv(payload, product, index_name, target_date, source_url):
+    """解析复合表头下的所有公布合约；合计行不参与二次累加。"""
+    text = payload.decode('gb18030') if isinstance(payload, bytes) else payload
+    contracts = {}
+    for row in csv.reader(io.StringIO(text)):
+        if not row or not re.fullmatch(r'\d{8}', row[0].strip()):
+            continue
+        if len(row) < 12 or row[0].strip() != target_date:
+            raise ValueError('CFFEX日期或字段数异常')
+        contract = row[1].strip().upper()
+        if not re.fullmatch(product + r'\d{4}', contract):
+            raise ValueError('CFFEX合约品种异常')
+        rank_text = row[2].strip()
+        if rank_text == '合计':
+            continue
+        if not rank_text.isdigit():
+            raise ValueError('CFFEX排名异常')
+        rank = int(rank_text)
+        if rank < 1 or rank > 20:
+            continue
+        ranks = contracts.setdefault(contract, {})
+        if rank in ranks:
+            raise ValueError('CFFEX排名重复')
+        try:
+            # 7/8=持买单量及日增减；10/11=持卖单量及日增减。
+            values = tuple(int(row[col].strip().replace(',', '')) for col in (7, 8, 10, 11))
+        except (ValueError, IndexError) as exc:
+            raise ValueError('CFFEX持仓数值异常') from exc
+        if values[0] < 0 or values[2] < 0:
+            raise ValueError('CFFEX持仓不能为负数')
+        ranks[rank] = values
+    if not contracts:
+        raise ValueError('CFFEX目标日无公布合约')
+    for contract, ranks in contracts.items():
+        if set(ranks) != set(range(1, 21)):
+            raise ValueError(f'{contract}前20席位不完整')
+    rows = [values for ranks in contracts.values() for values in ranks.values()]
+    long_position = sum(v[0] for v in rows)
+    long_change = sum(v[1] for v in rows)
+    short_position = sum(v[2] for v in rows)
+    short_change = sum(v[3] for v in rows)
+    net_position = short_position - long_position
+    alert = net_position > 0 and short_change > 0
+    return {
+        'indexName': index_name, 'product': product, 'status': 'ok',
+        'tradeDate': target_date, 'sourceUrl': source_url,
+        'contracts': sorted(contracts), 'longPosition': long_position,
+        'longChange': long_change, 'shortPosition': short_position,
+        'shortChange': short_change, 'netPosition': net_position,
+        'signal': '偏空提醒' if alert else '无触发', 'alert': alert,
+    }
+
+
+def fetch_cffex_positions(target_date, cache_path=CFFEX_CACHE_PATH, fetcher=None):
+    """逐品种获取并缓存目标日数据；单品种失败不影响其他三个品种。"""
+    datetime.strptime(target_date, '%Y%m%d')
+    cache = _load_json_cache(cache_path, {})
+    days = cache.get('days') if isinstance(cache, dict) else None
+    if not isinstance(days, dict):
+        days = {}
+    day_items = dict(days.get(target_date) or {})
+    result_items = []
+    for product, index_name in CFFEX_PRODUCTS:
+        cached = day_items.get(product)
+        if _cffex_valid_item(cached, product, target_date):
+            item = cached
+        else:
+            source_url = _cffex_source_url(product, target_date)
+            try:
+                if fetcher is None:
+                    response = requests.get(source_url, headers={
+                        'User-Agent': 'Mozilla/5.0 (fund-hunter CFFEX position reader)',
+                    }, timeout=(5, 20))
+                    response.raise_for_status()
+                    payload = response.content
+                else:
+                    payload = fetcher(source_url)
+                item = _parse_cffex_csv(payload, product, index_name, target_date, source_url)
+                print(f'  CFFEX {product}: {len(item["contracts"])} contracts, '
+                      f'net={item["netPosition"]}, shortChange={item["shortChange"]}, {item["signal"]}')
+            except Exception as exc:
+                item = _cffex_empty_item(product, index_name, target_date)
+                print(f'  Warning: CFFEX {product} {target_date} unavailable: {str(exc)[:100]}')
+        day_items[product] = item
+        days[target_date] = day_items
+        # 每个品种成功后立即落盘；旧日期只留缓存，绝不用于目标日展示。
+        _save_json_cache(cache_path, {'days': days})
+        result_items.append(item)
+    return {
+        'requestedDate': target_date, 'source': CFFEX_SOURCE, 'note': CFFEX_NOTE,
+        'items': result_items,
+    }
+
+
 def ensure_index_members(pro, trade_date):
     """上证50∪中证500∪沪深300∪科创50∪创业板50∪中证1000 成分股池：index_weight 取最新月度权重，每周五刷新。
 
@@ -10781,7 +10925,10 @@ def fetch_nt_upgrade(pro, trade_date, data):
     except Exception as e:
         print(f"  Warning: indexVol failed: {e}")
 
-    # ════════ 5. 自动短评 ════════
+    # ════════ 5. 中金所前20席位（轻量提醒，不改原结论/仓位/排序） ════════
+    data['cffexPositions'] = fetch_cffex_positions(eff)
+
+    # ════════ 6. 自动短评 ════════
     try:
         data['nationalTeamComment'] = _build_nt_comment(data)
         print(f"  nationalTeamComment: {data['nationalTeamComment'][:60]}...")
@@ -10789,7 +10936,7 @@ def fetch_nt_upgrade(pro, trade_date, data):
         print(f"  Warning: nationalTeamComment failed: {e}")
 
 
-def _build_nt_comment(data):
+def _build_nt_comment_core(data):
     """生成两行宽基短评；最终窗口优先，资金只调整同级排序，不越过周线约束。
 
     固定仓位映射：标准开窗=可操作/中性（30%–60%）；半窗或RSI6临时窗=
@@ -10953,6 +11100,25 @@ def _build_nt_comment(data):
     else:
         evidence = 'ETF资金或宽基形态证据不足，仅按大级别窗口控制仓位'
     return conclusion + '\n理由：' + window_reason + '。' + evidence + '。'
+
+
+def _build_nt_comment(data):
+    """保留原短评逐字不变，仅在理由末尾追加目标日有效的净空提醒。"""
+    comment = _build_nt_comment_core(data)
+    cffex = data.get('cffexPositions') or {}
+    requested_date = cffex.get('requestedDate')
+    if not isinstance(requested_date, str) or not re.fullmatch(r'\d{8}', requested_date):
+        return comment
+    items = cffex.get('items')
+    if not isinstance(items, list):
+        return comment
+    by_product = {item.get('product'): item for item in items if isinstance(item, dict)}
+    alerts = []
+    for product, index_name in CFFEX_PRODUCTS:
+        item = by_product.get(product)
+        if _cffex_valid_item(item, product, requested_date) and item['alert']:
+            alerts.append(f'{index_name}前20席位净空且空单增加，偏空提醒')
+    return comment + ('；'.join(alerts) + '。' if alerts else '')
 
 
 # ══════════════════════════════════════════════════════════════

@@ -13,6 +13,15 @@ export default function NationalTeamPanel() {
   const volItems = data.indexVol?.items ?? [];
   const oscItems = data.broadOsc?.items ?? [];
   const commentLines = data.nationalTeamComment?.split('\n') ?? [];
+  const cffexDate = data.cffexPositions?.requestedDate;
+  const cffexDateLabel = cffexDate && /^\d{8}$/.test(cffexDate)
+    ? `${cffexDate.slice(0, 4)}-${cffexDate.slice(4, 6)}-${cffexDate.slice(6)}` : '暂无';
+  const cffexNetLabel = (value: number | null) => {
+    if (value == null) return '暂无';
+    if (value > 0) return `净空 ${value.toLocaleString('zh-CN')}`;
+    if (value < 0) return `净多 ${Math.abs(value).toLocaleString('zh-CN')}`;
+    return '中性 0';
+  };
 
   const oscBadge = (state?: string) => {
     const cls = state === '强硬减仓' ? 'bg-red-600 text-white animate-pulse'
@@ -69,6 +78,65 @@ export default function NationalTeamPanel() {
                 )}
                 <p className="text-[10px] text-slate-500 mt-1.5">规则自动生成 · 第0步窗口优先 · 基于BOLL/RSI/周线/形态/ETF资金/波动 · 非个股买卖建议</p>
               </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ====== 中金所股指期货前20席位：紧凑四行，仅作提醒 ====== */}
+      {data.cffexPositions && (
+        <Card id="cffex-positions" className="min-w-0 border-slate-200">
+          <CardHeader className="p-3 sm:p-4 pb-2">
+            <CardTitle className="text-base font-bold flex items-center gap-2">
+              <Sigma className="w-4 h-4 text-slate-600" />
+              股指期货前20席位（目标日 {cffexDateLabel}）
+            </CardTitle>
+            <CardDescription className="text-[11px] leading-relaxed">
+              来源：{data.cffexPositions.source} · 前20席位口径，不代表全市场或外资；仅作提醒，不改变第0步水温、参考仓位、开/关窗及排序。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-3 sm:p-4 pt-0">
+            <div className="overflow-x-auto max-w-full">
+              <Table className="min-w-[480px]" aria-label="股指期货前20席位持仓">
+                <TableHeader>
+                  <TableRow className="bg-slate-50">
+                    <TableHead className="text-xs px-2 py-2">指数</TableHead>
+                    <TableHead className="text-xs px-2 py-2">品种</TableHead>
+                    <TableHead className="text-xs px-2 py-2 text-right">净持仓</TableHead>
+                    <TableHead className="text-xs px-2 py-2 text-right">空单日增减</TableHead>
+                    <TableHead className="text-xs px-2 py-2 text-center">信号</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(['IF', 'IH', 'IC', 'IM'] as const).map((product) => {
+                    const item = data.cffexPositions?.items.find((row) => row.product === product);
+                    const valid = item?.status === 'ok' && item.tradeDate === data.cffexPositions?.requestedDate
+                      && (['longPosition', 'longChange', 'shortPosition', 'shortChange', 'netPosition'] as const)
+                        .every((key) => typeof item[key] === 'number' && Number.isFinite(item[key]))
+                      && item.netPosition === item.shortPosition! - item.longPosition!;
+                    const indexName = item?.indexName ?? ({ IF: '沪深300', IH: '上证50', IC: '中证500', IM: '中证1000' })[product];
+                    return (
+                      <TableRow key={product} data-testid={`cffex-row-${product}`} className="hover:bg-slate-50">
+                        <TableCell className="text-xs font-medium px-2 py-2">{indexName}</TableCell>
+                        <TableCell className="text-xs px-2 py-2" title={valid ? `${item.contracts.join('、')} · ${item.sourceUrl}` : '目标日未发布或字段异常'}>{product}</TableCell>
+                        <TableCell className={`text-xs text-right px-2 py-2 ${valid && (item.netPosition ?? 0) > 0 ? 'text-green-700 font-semibold' : 'text-slate-700'}`}>
+                          {valid ? cffexNetLabel(item.netPosition) : '暂无'}
+                        </TableCell>
+                        <TableCell className="text-xs text-right px-2 py-2">
+                          {valid && item.shortChange != null ? `${item.shortChange > 0 ? '+' : ''}${item.shortChange.toLocaleString('zh-CN')}` : '暂无'}
+                        </TableCell>
+                        <TableCell className="text-xs text-center px-2 py-2">
+                          {valid ? (
+                            <Badge className={`text-[10px] border-0 ${item.alert ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-600'}`}>
+                              {item.alert ? '偏空提醒' : '无触发'}
+                            </Badge>
+                          ) : <span className="text-slate-400">暂无</span>}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
             </div>
           </CardContent>
         </Card>

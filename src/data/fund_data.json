@@ -16100,7 +16100,7 @@
     ],
     "note": "HV20/HV60为年化历史波动率；HV20>HV60×1.2升温，<HV60×0.85降温；低位=HV20近一年分位<25%"
   },
-  "nationalTeamComment": "结论：谨慎操作｜参考仓位：低（10%–30%）｜优先：上证50｜回避/暂不做：上证综指、中证1000\n理由：第0步半窗且水温🟡平，仓位按固定规则降为低。、波动平稳；沪深300系列ETF合计净流出101.0亿元，但沪深300周线前提未通过，不提高优先级。",
+  "nationalTeamComment": "结论：谨慎操作｜参考仓位：低（10%–30%）｜优先：上证50｜回避/暂不做：上证综指、中证1000\n理由：第0步半窗且水温🟡平，仓位按固定规则降为低。、波动平稳；沪深300系列ETF合计净流出101.0亿元，但沪深300周线前提未通过，不提高优先级。中证1000前20席位净空且空单增加，偏空提醒。",
   "ntRotation": {
     "trade_date": "2026-11-30",
     "groups": [
@@ -73663,5 +73663,90 @@
     "checkedAt": "2026-12-01T00:23:59+00:00",
     "error": null,
     "note": "天天基金公开净值覆盖，不是完整法定基金名录；家数按公开基金代码/份额计，A/C分开。盈利仅指该披露日增长率>0，不代表持有至今收益；未披露不补0。"
+  },
+  "cffexPositions": {
+    "requestedDate": "20261130",
+    "source": "中金所CFFEX每日前20席位持仓排名",
+    "note": "前20席位口径，不代表全市场或外资；净持仓=空单-多单（正数净空、负数净多）；仅作提醒，不改变第0步水温、参考仓位、开/关窗及宽基排序。目标日缺失/异常显示暂无，不用旧日期替代。",
+    "items": [
+      {
+        "indexName": "沪深300",
+        "product": "IF",
+        "status": "ok",
+        "tradeDate": "20261130",
+        "sourceUrl": "http://www.cffex.com.cn/sj/ccpm/202611/30/IF_1.csv",
+        "contracts": [
+          "IF2612",
+          "IF2701",
+          "IF2703",
+          "IF2706"
+        ],
+        "longPosition": 250485,
+        "longChange": -18553,
+        "shortPosition": 277863,
+        "shortChange": -21530,
+        "netPosition": 27378,
+        "signal": "无触发",
+        "alert": false
+      },
+      {
+        "indexName": "上证50",
+        "product": "IH",
+        "status": "ok",
+        "tradeDate": "20261130",
+        "sourceUrl": "http://www.cffex.com.cn/sj/ccpm/202611/30/IH_1.csv",
+        "contracts": [
+          "IH2612",
+          "IH2703"
+        ],
+        "longPosition": 74889,
+        "longChange": -11252,
+        "shortPosition": 85105,
+        "shortChange": -12206,
+        "netPosition": 10216,
+        "signal": "无触发",
+        "alert": false
+      },
+      {
+        "indexName": "中证500",
+        "product": "IC",
+        "status": "ok",
+        "tradeDate": "20261130",
+        "sourceUrl": "http://www.cffex.com.cn/sj/ccpm/202611/30/IC_1.csv",
+        "contracts": [
+          "IC2612",
+          "IC2701",
+          "IC2703",
+          "IC2706"
+        ],
+        "longPosition": 247067,
+        "longChange": -974,
+        "shortPosition": 264464,
+        "shortChange": -4347,
+        "netPosition": 17397,
+        "signal": "无触发",
+        "alert": false
+      },
+      {
+        "indexName": "中证1000",
+        "product": "IM",
+        "status": "ok",
+        "tradeDate": "20261130",
+        "sourceUrl": "http://www.cffex.com.cn/sj/ccpm/202611/30/IM_1.csv",
+        "contracts": [
+          "IM2612",
+          "IM2701",
+          "IM2703",
+          "IM2706"
+        ],
+        "longPosition": 424142,
+        "longChange": 18810,
+        "shortPosition": 480559,
+        "shortChange": 20671,
+        "netPosition": 56417,
+        "signal": "偏空提醒",
+        "alert": true
+      }
+    ]
   }
 }
