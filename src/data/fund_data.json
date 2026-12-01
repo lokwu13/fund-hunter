@@ -7419,7 +7419,13 @@
         "diffPct": 0.0,
         "divergence": false,
         "source": "Tushare margin（主） vs 东财datacenter RPTA_RZRQ_LSHJ（比对）"
-      }
+      },
+      "baseWaterScore": 0,
+      "futuresSpotScore": -0.7344,
+      "futuresSpotWeight": 0.1,
+      "futuresSpotAdjustment": -0.0734,
+      "waterScore": -0.0734,
+      "futuresTemperature": "偏空"
     }
   },
   "eciData": {
@@ -16100,7 +16106,7 @@
     ],
     "note": "HV20/HV60为年化历史波动率；HV20>HV60×1.2升温，<HV60×0.85降温；低位=HV20近一年分位<25%"
   },
-  "nationalTeamComment": "结论：谨慎操作｜参考仓位：低（10%–30%）｜优先：上证50｜回避/暂不做：上证综指、中证1000\n理由：第0步半窗且水温🟡平，仓位按固定规则降为低。、波动平稳；沪深300系列ETF合计净流出101.0亿元，但沪深300周线前提未通过，不提高优先级。中证1000前20席位净空且空单增加，偏空提醒。",
+  "nationalTeamComment": "结论：谨慎操作｜参考仓位：低（10%–30%）｜优先：上证50｜回避/暂不做：上证综指、中证1000\n理由：第0步半窗且水温🟡平，仓位按固定规则降为低。、波动平稳；沪深300系列ETF合计净流出101.0亿元，但沪深300周线前提未通过，不提高优先级。中证1000前20席位净空且空单增加，偏空提醒。期现全景偏空：ETF资金偏流出、主力基差偏弱、基差×OI偏空、前20席位偏空，仅按10%权重调整数值总水温。",
   "ntRotation": {
     "trade_date": "2026-11-30",
     "groups": [
@@ -52460,7 +52466,13 @@
       "blockedBy": []
     },
     "reason": "水温🟡平（中性（谨慎））；宽基形态：上证50构筑基底，沪深300无形态，中证500无形态；半窗：谨慎关注，仓位与信号强度自行降档",
-    "note": "普通standardWindow规则不变：水温、宽基形态、10Y收益率及BOLL99·RSI14仍先照常计算。随后仅检查上证50、沪深300、中证A500、中证500、科创50、创业板50包含最新交易日所在未完结周的Wilder RSI6：任一指数当周动态RSI6≤20且行情日等于本批有效日，即最后覆盖为open，标extreme_rebound/temporary；冷水温、债券降级、旧顶部风险、强硬减仓、指数数量与PE/PB均不否决此新门。只有处于≤20区域时active，全部>20即关闭，不延续旧active状态。周内数值会变化。所有信号仅供研究，非投资建议。"
+    "note": "普通standardWindow规则不变：水温、宽基形态、10Y收益率及BOLL99·RSI14仍先照常计算。随后仅检查上证50、沪深300、中证A500、中证500、科创50、创业板50包含最新交易日所在未完结周的Wilder RSI6：任一指数当周动态RSI6≤20且行情日等于本批有效日，即最后覆盖为open，标extreme_rebound/temporary；冷水温、债券降级、旧顶部风险、强硬减仓、指数数量与PE/PB均不否决此新门。只有处于≤20区域时active，全部>20即关闭，不延续旧active状态。周内数值会变化。所有信号仅供研究，非投资建议。",
+    "baseWaterScore": 0,
+    "futuresSpotScore": -0.7344,
+    "futuresSpotWeight": 0.1,
+    "futuresSpotAdjustment": -0.0734,
+    "waterScore": -0.0734,
+    "futuresTemperature": "偏空"
   },
   "funnel": {
     "trade_date": "2026-11-30",
@@ -73667,7 +73679,7 @@
   "cffexPositions": {
     "requestedDate": "20261130",
     "source": "中金所CFFEX每日前20席位持仓排名",
-    "note": "前20席位口径，不代表全市场或外资；净持仓=空单-多单（正数净空、负数净多）；仅作提醒，不改变第0步水温、参考仓位、开/关窗及宽基排序。目标日缺失/异常显示暂无，不用旧日期替代。",
+    "note": "前20席位口径，不代表全市场或外资；净持仓=空单-多单（正数净空、负数净多）；前20席位是期现综合因子的一部分，不单独决定水温、参考仓位、开/关窗及宽基排序。目标日缺失/异常显示暂无，不用旧日期替代。",
     "items": [
       {
         "indexName": "沪深300",
@@ -73748,5 +73760,155 @@
         "alert": true
       }
     ]
+  },
+  "futuresSpot": {
+    "requestedDate": "20261130",
+    "previousTradeDate": "20261127",
+    "source": "中金所每日行情/前20席位 + 项目ETF份额 + Tushare指数日线（缺失时东财备用）",
+    "weight": 0.1,
+    "maxAdjustment": 0.1,
+    "componentWeights": {
+      "etf": 0.3,
+      "basis": 0.35,
+      "structure": 0.15,
+      "positions": 0.2
+    },
+    "components": {
+      "etf": {
+        "score": -0.9469,
+        "available": 4,
+        "weight": 0.3
+      },
+      "basis": {
+        "score": -0.878,
+        "available": 4,
+        "weight": 0.35
+      },
+      "structure": {
+        "score": -0.794,
+        "available": 4,
+        "weight": 0.15
+      },
+      "positions": {
+        "score": -0.1196,
+        "available": 4,
+        "weight": 0.2
+      }
+    },
+    "compositeScore": -0.7344,
+    "waterAdjustment": -0.0734,
+    "futuresTemperature": "偏空",
+    "status": "ok",
+    "error": null,
+    "items": [
+      {
+        "indexName": "沪深300",
+        "indexCode": "000300.SH",
+        "product": "IF",
+        "status": "ok",
+        "tradeDate": "20261130",
+        "mainContract": "IF2612",
+        "futuresClose": 4082.6,
+        "volume": 112315,
+        "spotClose": 4114.32,
+        "spotTradeDate": "20261130",
+        "previousTradeDate": "20261127",
+        "basisBp": -77.1,
+        "basisChangeBp": -106.48,
+        "openInterest": 167494,
+        "oiChange": -23906,
+        "oiChangePct": -12.4901,
+        "structureSignal": "基差走弱+OI下降≈多头减仓",
+        "etfAmt1": -100.95,
+        "etfScore": -1.0,
+        "basisScore": -1.0,
+        "structureScore": -1.0,
+        "positionScore": 0.2,
+        "sourceUrl": "http://www.cffex.com.cn/fzjy/mrhq/202611/30/20261130_1.csv",
+        "xmlSourceUrl": "http://www.cffex.com.cn/fzjy/mrhq/202611/30/20261130_1.xml"
+      },
+      {
+        "indexName": "上证50",
+        "indexCode": "000016.SH",
+        "product": "IH",
+        "status": "ok",
+        "tradeDate": "20261130",
+        "mainContract": "IH2612",
+        "futuresClose": 2825.8,
+        "volume": 47547,
+        "spotClose": 2850.91,
+        "spotTradeDate": "20261130",
+        "previousTradeDate": "20261127",
+        "basisBp": -88.08,
+        "basisChangeBp": -94.14,
+        "openInterest": 63010,
+        "oiChange": -12298,
+        "oiChangePct": -16.3303,
+        "structureSignal": "基差走弱+OI下降≈多头减仓",
+        "etfAmt1": -16.76,
+        "etfScore": -0.8380000000000001,
+        "basisScore": -1.0,
+        "structureScore": -1.0,
+        "positionScore": 0.2,
+        "sourceUrl": "http://www.cffex.com.cn/fzjy/mrhq/202611/30/20261130_1.csv",
+        "xmlSourceUrl": "http://www.cffex.com.cn/fzjy/mrhq/202611/30/20261130_1.xml"
+      },
+      {
+        "indexName": "中证500",
+        "indexCode": "000905.SH",
+        "product": "IC",
+        "status": "ok",
+        "tradeDate": "20261130",
+        "mainContract": "IC2612",
+        "futuresClose": 6517.6,
+        "volume": 165329,
+        "spotClose": 6572.73,
+        "spotTradeDate": "20261130",
+        "previousTradeDate": "20261127",
+        "basisBp": -83.88,
+        "basisChangeBp": -102.2,
+        "openInterest": 175191,
+        "oiChange": -13106,
+        "oiChangePct": -6.9603,
+        "structureSignal": "基差走弱+OI下降≈多头减仓",
+        "etfAmt1": -25.77,
+        "etfScore": -1.0,
+        "basisScore": -1.0,
+        "structureScore": -1.0,
+        "positionScore": 0.1216,
+        "sourceUrl": "http://www.cffex.com.cn/fzjy/mrhq/202611/30/20261130_1.csv",
+        "xmlSourceUrl": "http://www.cffex.com.cn/fzjy/mrhq/202611/30/20261130_1.xml"
+      },
+      {
+        "indexName": "中证1000",
+        "indexCode": "000852.SH",
+        "product": "IM",
+        "status": "ok",
+        "tradeDate": "20261130",
+        "mainContract": "IM2612",
+        "futuresClose": 6238.8,
+        "volume": 333118,
+        "spotClose": 6265.01,
+        "spotTradeDate": "20261130",
+        "previousTradeDate": "20261127",
+        "basisBp": -41.84,
+        "basisChangeBp": -1.87,
+        "openInterest": 323795,
+        "oiChange": 5980,
+        "oiChangePct": 1.8816,
+        "structureSignal": "基差走弱+OI上升≈新增偏空",
+        "etfAmt1": -18.99,
+        "etfScore": -0.9494999999999999,
+        "basisScore": -0.5119,
+        "structureScore": -0.1759,
+        "positionScore": -1.0,
+        "sourceUrl": "http://www.cffex.com.cn/fzjy/mrhq/202611/30/20261130_1.csv",
+        "xmlSourceUrl": "http://www.cffex.com.cn/fzjy/mrhq/202611/30/20261130_1.xml"
+      }
+    ],
+    "note": "总水温=原水温分(暖1/平0/冷-1)×90% + 期现综合分×10%。期现内部ETF30%、基差35%、基差×OI辅助15%、前20席位20%；缺项记0且固定权重不归一化。基差分=50%×clamp(基差bp/50)+50%×clamp(基差日变bp/10)；OI仅配合基差日变解释，不单独定方向。期限结构不纳入评分。此调整不进入原水温门控，不改变窗口、参考仓位、宽基排序及周RSI6极端强制开窗。",
+    "baseTemp": "🟡平",
+    "baseWaterScore": 0,
+    "waterScore": -0.0734
   }
 }

@@ -300,6 +300,55 @@ export interface CffexPositionItem {
   alert: boolean;
 }
 
+export interface FuturesSpotItem {
+  indexName: string;
+  indexCode: string;
+  product: 'IF' | 'IH' | 'IC' | 'IM';
+  status: 'ok' | 'unavailable';
+  tradeDate: string | null;
+  mainContract: string | null;
+  futuresClose: number | null;
+  volume: number | null;
+  spotClose: number | null;
+  spotTradeDate: string | null;
+  previousTradeDate: string | null;
+  basisBp: number | null;
+  basisChangeBp: number | null;
+  openInterest: number | null;
+  oiChange: number | null;
+  oiChangePct: number | null;
+  structureSignal: string;
+  etfAmt1: number | null;
+  etfScore: number | null;
+  basisScore: number | null;
+  structureScore: number | null;
+  positionScore: number | null;
+  sourceUrl: string;
+  xmlSourceUrl: string;
+}
+
+export interface FuturesSpotData {
+  requestedDate: string;
+  previousTradeDate: string | null;
+  source?: string;
+  weight: number;
+  maxAdjustment: number;
+  componentWeights: { etf: number; basis: number; structure: number; positions: number };
+  components: Record<'etf' | 'basis' | 'structure' | 'positions', {
+    score: number; available: number; weight: number;
+  }>;
+  compositeScore: number;
+  waterAdjustment: number;
+  baseTemp?: string;
+  baseWaterScore?: number;
+  waterScore?: number;
+  futuresTemperature: '偏多' | '中性' | '偏空';
+  status: 'ok' | 'unavailable';
+  error?: string | null;
+  note?: string;
+  items: FuturesSpotItem[];
+}
+
 export interface FundData {
   updateTime: string;
   week: string;
@@ -428,6 +477,12 @@ export interface FundData {
       trend: string;
       temp?: string;
       verdict?: string;
+      baseWaterScore?: number;
+      futuresSpotScore?: number;
+      futuresSpotWeight?: number;
+      futuresSpotAdjustment?: number;
+      waterScore?: number;
+      futuresTemperature?: '偏多' | '中性' | '偏空';
       compare?: {
         skipped?: boolean;
         note?: string;
@@ -957,6 +1012,7 @@ export interface FundData {
     note: string;
     items: CffexPositionItem[];
   };
+  futuresSpot?: FuturesSpotData;
   dualAxes?: {
     trade_date: string;
     trend: {
@@ -1077,6 +1133,12 @@ export interface FundData {
     windowType?: 'standard' | 'extreme_rebound' | 'oversold_valuation_watch';
     temporary?: boolean;
     temp?: string; verdict?: string;
+    baseWaterScore?: number;
+    futuresSpotScore?: number;
+    futuresSpotWeight?: number;
+    futuresSpotAdjustment?: number;
+    waterScore?: number;
+    futuresTemperature?: '偏多' | '中性' | '偏空';
     broadStates?: Record<string, string>;
     nearPivot?: boolean; allHigh?: boolean;
     bondY10_1m?: number | null; bondNote?: string;

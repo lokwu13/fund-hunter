@@ -83,42 +83,63 @@ export default function NationalTeamPanel() {
         </Card>
       )}
 
-      {/* ====== 中金所股指期货前20席位：紧凑四行，仅作提醒 ====== */}
-      {data.cffexPositions && (
+      {/* ====== 期现全景：保留紧凑四行；前20席位提醒与10%水温并存 ====== */}
+      {(data.cffexPositions || data.futuresSpot) && (
         <Card id="cffex-positions" className="min-w-0 border-slate-200">
           <CardHeader className="p-3 sm:p-4 pb-2">
             <CardTitle className="text-base font-bold flex items-center gap-2">
               <Sigma className="w-4 h-4 text-slate-600" />
-              股指期货前20席位（目标日 {cffexDateLabel}）
+              期现全景（目标日 {data.futuresSpot?.requestedDate && /^\d{8}$/.test(data.futuresSpot.requestedDate)
+                ? `${data.futuresSpot.requestedDate.slice(0, 4)}-${data.futuresSpot.requestedDate.slice(4, 6)}-${data.futuresSpot.requestedDate.slice(6)}`
+                : cffexDateLabel}）
             </CardTitle>
             <CardDescription className="text-[11px] leading-relaxed">
-              来源：{data.cffexPositions.source} · 前20席位口径，不代表全市场或外资；仅作提醒，不改变第0步水温、参考仓位、开/关窗及排序。
+              中金所主力日行情/前20席位 + 宽基ETF；前20席位不代表全市场或外资。基差=期货−现货，日变使用同一合约；缺项显示暂无且按中性计分。
             </CardDescription>
           </CardHeader>
           <CardContent className="p-3 sm:p-4 pt-0">
             <div className="overflow-x-auto max-w-full">
-              <Table className="min-w-[480px]" aria-label="股指期货前20席位持仓">
+              <Table className="min-w-[720px]" aria-label="期现全景与股指期货前20席位">
                 <TableHeader>
                   <TableRow className="bg-slate-50">
                     <TableHead className="text-xs px-2 py-2">指数</TableHead>
-                    <TableHead className="text-xs px-2 py-2">品种</TableHead>
+                    <TableHead className="text-xs px-2 py-2">品种/主力</TableHead>
+                    <TableHead className="text-xs px-2 py-2 text-right">基差bp/日变</TableHead>
+                    <TableHead className="text-xs px-2 py-2 text-right">OI日增减</TableHead>
                     <TableHead className="text-xs px-2 py-2 text-right">净持仓</TableHead>
                     <TableHead className="text-xs px-2 py-2 text-right">空单日增减</TableHead>
-                    <TableHead className="text-xs px-2 py-2 text-center">信号</TableHead>
+                    <TableHead className="text-xs px-2 py-2 text-center">席位信号</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {(['IF', 'IH', 'IC', 'IM'] as const).map((product) => {
                     const item = data.cffexPositions?.items.find((row) => row.product === product);
+                    const spot = data.futuresSpot?.items.find((row) => row.product === product);
                     const valid = item?.status === 'ok' && item.tradeDate === data.cffexPositions?.requestedDate
                       && (['longPosition', 'longChange', 'shortPosition', 'shortChange', 'netPosition'] as const)
                         .every((key) => typeof item[key] === 'number' && Number.isFinite(item[key]))
                       && item.netPosition === item.shortPosition! - item.longPosition!;
-                    const indexName = item?.indexName ?? ({ IF: '沪深300', IH: '上证50', IC: '中证500', IM: '中证1000' })[product];
+                    const futuresValid = spot?.status === 'ok' && spot.tradeDate === data.futuresSpot?.requestedDate;
+                    const basisValid = futuresValid && spot.spotTradeDate === data.futuresSpot?.requestedDate && Number.isFinite(spot.basisBp);
+                    const indexName = item?.indexName ?? spot?.indexName ?? ({ IF: '沪深300', IH: '上证50', IC: '中证500', IM: '中证1000' })[product];
                     return (
                       <TableRow key={product} data-testid={`cffex-row-${product}`} className="hover:bg-slate-50">
                         <TableCell className="text-xs font-medium px-2 py-2">{indexName}</TableCell>
-                        <TableCell className="text-xs px-2 py-2" title={valid ? `${item.contracts.join('、')} · ${item.sourceUrl}` : '目标日未发布或字段异常'}>{product}</TableCell>
+                        <TableCell className="text-xs px-2 py-2" title={basisValid ? `${spot.sourceUrl} · ${spot.xmlSourceUrl}` : '目标日行情未发布或异常'}>
+                          {product}<span className="block text-[10px] text-slate-400">{futuresValid ? spot.mainContract : '暂无'}</span>
+                        </TableCell>
+                        <TableCell data-testid={`basis-${product}`} className={`text-xs text-right px-2 py-2 ${basisValid && (spot.basisBp ?? 0) < 0 ? 'text-green-700' : 'text-slate-700'}`}>
+                          {basisValid ? (
+                            <><span>{spot.basisBp! > 0 ? '+' : ''}{spot.basisBp!.toFixed(2)}</span>
+                              <span className="block text-[10px] text-slate-400">日变 {spot.basisChangeBp != null ? `${spot.basisChangeBp > 0 ? '+' : ''}${spot.basisChangeBp.toFixed(2)}` : '暂无'}</span></>
+                          ) : '暂无'}
+                        </TableCell>
+                        <TableCell data-testid={`oi-${product}`} className="text-xs text-right px-2 py-2" title={spot?.structureSignal}>
+                          {basisValid && spot.oiChange != null ? (
+                            <><span>{spot.oiChange > 0 ? '+' : ''}{spot.oiChange.toLocaleString('zh-CN')}</span>
+                              <span className="block text-[10px] text-slate-400">{spot.structureSignal}</span></>
+                          ) : '暂无'}
+                        </TableCell>
                         <TableCell className={`text-xs text-right px-2 py-2 ${valid && (item.netPosition ?? 0) > 0 ? 'text-green-700 font-semibold' : 'text-slate-700'}`}>
                           {valid ? cffexNetLabel(item.netPosition) : '暂无'}
                         </TableCell>
@@ -138,6 +159,17 @@ export default function NationalTeamPanel() {
                 </TableBody>
               </Table>
             </div>
+            {data.futuresSpot && (
+              <div data-testid="futures-spot-water" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
+                <span>期现水温：</span>
+                <Badge className={`text-[10px] border-0 ${data.futuresSpot.futuresTemperature === '偏多' ? 'bg-red-100 text-red-700'
+                  : data.futuresSpot.futuresTemperature === '偏空' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                  {data.futuresSpot.futuresTemperature}
+                </Badge>
+                <span>权重10% · 总水温调整 {data.futuresSpot.waterAdjustment >= 0 ? '+' : ''}{data.futuresSpot.waterAdjustment.toFixed(2)}</span>
+                <span className="text-slate-400">原冷暖门控与开/关窗不变</span>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

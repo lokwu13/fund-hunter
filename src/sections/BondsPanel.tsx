@@ -448,13 +448,21 @@ export default function BondsPanel() {
                 <Scale className="w-4 h-4 text-indigo-500" />
                 全市场融资融券
               </CardTitle>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 {bd.marginTrading.temp && (
                   <Badge className={`text-[10px] h-5 ${
                     bd.marginTrading.temp.includes('暖') ? 'bg-red-100 text-red-700' :
                     bd.marginTrading.temp.includes('冷') ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'
                   }`}>
                     水温{bd.marginTrading.temp}·{bd.marginTrading.verdict === '支持' ? '支持做多' : bd.marginTrading.verdict === '不支持' ? '不支持做多' : '做多谨慎'}
+                  </Badge>
+                )}
+                {bd.marginTrading.futuresTemperature && bd.marginTrading.futuresSpotAdjustment != null && (
+                  <Badge data-testid="bond-futures-water" className={`text-[10px] h-5 ${
+                    bd.marginTrading.futuresTemperature === '偏多' ? 'bg-red-100 text-red-700' :
+                    bd.marginTrading.futuresTemperature === '偏空' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                  }`}>
+                    期现{bd.marginTrading.futuresTemperature}·总水温{bd.marginTrading.futuresSpotAdjustment >= 0 ? '+' : ''}{bd.marginTrading.futuresSpotAdjustment.toFixed(2)}
                   </Badge>
                 )}
                 <Badge className={`text-[10px] h-5 ${

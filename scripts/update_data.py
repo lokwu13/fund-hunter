@@ -2034,6 +2034,8 @@ def build_long_window(data):
                  '只有处于≤20区域时active，全部>20即关闭，不延续旧active状态。'
                  '周内数值会变化。所有信号仅供研究，非投资建议。'),
     }
+    # 所有原硬规则完成后再附加数值水温；apply不回写temp/window等任何门控字段。
+    apply_futures_spot_water(data)
     print(f"  longWindow: {w}（standard={standard_window}；水温{temp or '—'}；"
           f"{'，'.join(names[c] + states[c] for c in BROAD_TOP3)}；{extreme['reason']}；"
           f"{observation.get('reason') or '无观察窗数据'}）")
@@ -5752,14 +5754,14 @@ def _save_json_cache(path, obj):
 
 
 # ══════════════════════════════════════════════════════════════════
-# 中金所每日前20席位：只作宽基偏空提醒，不参与水温、仓位或排序。
+# 中金所每日前20席位：独立提醒，同时作为期现综合因子的一个分项。
 # ══════════════════════════════════════════════════════════════════
 CFFEX_PRODUCTS = (('IF', '沪深300'), ('IH', '上证50'), ('IC', '中证500'), ('IM', '中证1000'))
 CFFEX_CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 'cache', 'cffex_positions.json')
 CFFEX_SOURCE = '中金所CFFEX每日前20席位持仓排名'
 CFFEX_NOTE = ('前20席位口径，不代表全市场或外资；净持仓=空单-多单（正数净空、负数净多）；'
-              '仅作提醒，不改变第0步水温、参考仓位、开/关窗及宽基排序。'
+              '前20席位是期现综合因子的一部分，不单独决定水温、参考仓位、开/关窗及宽基排序。'
               '目标日缺失/异常显示暂无，不用旧日期替代。')
 
 
@@ -5891,6 +5893,313 @@ def fetch_cffex_positions(target_date, cache_path=CFFEX_CACHE_PATH, fetcher=None
         'requestedDate': target_date, 'source': CFFEX_SOURCE, 'note': CFFEX_NOTE,
         'items': result_items,
     }
+
+
+# ══════════════════════════════════════════════════════════════════
+# 期现全景：只占数值总水温10%，不改原categorical水温和任何开窗硬规则。
+# 固定权重，缺数记0且不归一化放大；期限结构只作数据背景，不纳入评分。
+# ══════════════════════════════════════════════════════════════════
+FUTURES_SPOT_WEIGHT = 0.10
+FUTURES_SPOT_COMPONENT_WEIGHTS = {'etf': 0.30, 'basis': 0.35, 'structure': 0.15, 'positions': 0.20}
+FUTURES_SPOT_INDICES = {'IF': '000300.SH', 'IH': '000016.SH', 'IC': '000905.SH', 'IM': '000852.SH'}
+FUTURES_SPOT_ETF_SERIES = {'IF': '沪深300系列', 'IH': '上证50', 'IC': '中证500系列', 'IM': '中证1000系列'}
+FUTURES_SPOT_EM_SECIDS = {'000300.SH': '1.000300', '000016.SH': '1.000016',
+                          '000905.SH': '1.000905', '000852.SH': '1.000852'}
+
+
+def _futures_spot_urls(target_date, suffix):
+    return (f'http://www.cffex.com.cn/fzjy/mrhq/{target_date[:4]}{target_date[4:6]}/'
+            f'{target_date[6:]}/{target_date}_1.{suffix}')
+
+
+def _futures_spot_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not pd.notna(value):
+        return None
+    return float(value)
+
+
+def _futures_spot_clamp(value):
+    return max(-1.0, min(1.0, float(value)))
+
+
+def _futures_spot_structure(basis_change_bp, oi_change):
+    """OI只在基差日变有方向时解释；四象限不单独把OI当方向。"""
+    if basis_change_bp is None or oi_change is None or basis_change_bp == 0 or oi_change == 0:
+        return '暂无'
+    if basis_change_bp > 0 and oi_change < 0:
+        return '基差走强+OI下降≈空头回补'
+    if basis_change_bp < 0 and oi_change > 0:
+        return '基差走弱+OI上升≈新增偏空'
+    if basis_change_bp > 0 and oi_change > 0:
+        return '基差走强+OI上升≈新增偏多'
+    return '基差走弱+OI下降≈多头减仓'
+
+
+def _parse_futures_spot_daily(csv_payload, xml_payload, target_date, source_url, xml_url, main_contracts=None):
+    """全市场CSV选成交量最大非期权主力，XML逐字段核验日期和主力数值。"""
+    import xml.etree.ElementTree as ET
+    text = csv_payload.decode('gb18030') if isinstance(csv_payload, bytes) else csv_payload
+    rows = {}
+    reader = csv.DictReader(io.StringIO(text))
+    expected = {'合约代码', '成交量', '持仓量', '持仓变化', '今收盘'}
+    if not expected.issubset(set(reader.fieldnames or [])):
+        raise ValueError('CFFEX日行情CSV表头异常')
+    for row in reader:
+        contract = (row.get('合约代码') or '').strip().upper()
+        if not re.fullmatch(r'(?:IF|IH|IC|IM)\d{4}', contract):
+            continue
+        try:
+            item = {'mainContract': contract, 'volume': int(row['成交量']),
+                    'openInterest': int(row['持仓量']), 'csvOiChange': int(row['持仓变化']),
+                    'futuresClose': float(row['今收盘'])}
+        except (TypeError, ValueError) as exc:
+            raise ValueError('CFFEX日行情CSV数值异常') from exc
+        if min(item['volume'], item['openInterest']) < 0 or item['futuresClose'] <= 0:
+            raise ValueError('CFFEX日行情数值越界')
+        rows[contract] = item
+    xml_root = ET.fromstring(xml_payload.decode('utf-8') if isinstance(xml_payload, bytes) else xml_payload)
+    xml_rows = {}
+    for node in xml_root.findall('.//dailydata'):
+        contract = (node.findtext('instrumentid') or '').strip().upper()
+        if contract not in rows:
+            continue
+        if (node.findtext('tradingday') or '').strip() != target_date:
+            raise ValueError('CFFEX日行情XML日期不匹配')
+        xml_rows[contract] = {'close': float(node.findtext('closeprice')),
+                              'volume': int(node.findtext('volume')),
+                              'openInterest': int(node.findtext('openinterest'))}
+    if set(xml_rows) != set(rows):
+        raise ValueError('CFFEX日行情CSV/XML合约集合不一致')
+    for contract, row in rows.items():
+        check = xml_rows[contract]
+        if (row['volume'] != check['volume'] or row['openInterest'] != check['openInterest']
+                or abs(row['futuresClose'] - check['close']) > 1e-8):
+            raise ValueError(f'CFFEX日行情CSV/XML不一致:{contract}')
+    main = {}
+    for product, _ in CFFEX_PRODUCTS:
+        required_contract = (main_contracts or {}).get(product)
+        candidates = [r for c, r in rows.items()
+                      if c == required_contract] if required_contract else [r for c, r in rows.items() if c.startswith(product)]
+        if not candidates:
+            raise ValueError(f'CFFEX日行情缺少{product}目标合约')
+        selected = max(candidates, key=lambda r: (r['volume'], r['mainContract']))
+        main[product] = {**selected, 'status': 'ok', 'tradeDate': target_date,
+                         'sourceUrl': source_url, 'xmlSourceUrl': xml_url}
+    return main
+
+
+def _fetch_futures_spot_payload(url):
+    response = requests.get(url, headers={'User-Agent': 'Mozilla/5.0 (fund-hunter futures-spot reader)'},
+                            timeout=(5, 20))
+    response.raise_for_status()
+    return response.content
+
+
+def _futures_spot_em_history(index_code, target_date):
+    response = requests.get('https://push2his.eastmoney.com/api/qt/stock/kline/get', params={
+        'secid': FUTURES_SPOT_EM_SECIDS[index_code], 'klt': 101, 'fqt': 0, 'lmt': 12,
+        'end': target_date, 'fields1': 'f1,f2,f3,f7', 'fields2': 'f51,f53',
+    }, headers={'User-Agent': 'Mozilla/5.0 (fund-hunter futures-spot reader)'}, timeout=(5, 15))
+    response.raise_for_status()
+    result = {}
+    for raw in (((response.json().get('data') or {}).get('klines')) or []):
+        date, close = raw.split(',')[:2]
+        result[date.replace('-', '')] = float(close)
+    return result
+
+
+def _futures_spot_spot_history(pro, index_code, target_date, previous_date):
+    history = {}
+    if pro is not None:
+        try:
+            df = pro.index_daily(ts_code=index_code, start_date=previous_date, end_date=target_date)
+            if df is not None and len(df):
+                history = {str(r['trade_date']): float(r['close']) for _, r in df.iterrows()}
+        except Exception as exc:
+            print(f'  Warning: futures-spot index_daily {index_code} failed: {str(exc)[:80]}')
+    if history.get(target_date) is None or (previous_date and history.get(previous_date) is None):
+        # 本机无Tushare token时，沿用项目已有东财指数日线备用通道；仍严格按目标日取值。
+        fallback = _futures_spot_em_history(index_code, target_date)
+        history.update({k: v for k, v in fallback.items() if k in (target_date, previous_date)})
+    return history
+
+
+def _futures_spot_etf_amounts(data, target_date):
+    rotation = data.get('ntRotation') or {}
+    expected = f'{target_date[:4]}-{target_date[4:6]}-{target_date[6:]}'
+    result = {product: None for product, _ in CFFEX_PRODUCTS}
+    if rotation.get('trade_date') != expected:
+        return result
+    wanted = {name: product for product, name in FUTURES_SPOT_ETF_SERIES.items()}
+    for group in rotation.get('groups') or []:
+        for series in (group or {}).get('series') or []:
+            product = wanted.get((series or {}).get('name'))
+            if not product:
+                continue
+            # 明细合计而非total：上证50单只时total=null，但amt1仍有效。
+            values = [_futures_spot_number(row.get('amt1')) for row in (series or {}).get('items') or []
+                      if isinstance(row, dict)]
+            values = [v for v in values if v is not None]
+            if values:
+                result[product] = round(sum(values), 2)
+    return result
+
+
+def _futures_spot_position_scores(data, target_date):
+    positions = data.get('cffexPositions') or {}
+    by_product = {item.get('product'): item for item in positions.get('items') or []
+                  if isinstance(item, dict)} if positions.get('requestedDate') == target_date else {}
+    result = {}
+    for product, _ in CFFEX_PRODUCTS:
+        item = by_product.get(product)
+        if not _cffex_valid_item(item, product, target_date):
+            result[product] = None
+            continue
+        direction = 0 if item['netPosition'] == 0 else (1 if item['netPosition'] > 0 else -1)
+        result[product] = round(0.4 * (-direction) + 0.6 * _futures_spot_clamp(-item['shortChange'] / 5000), 4)
+    return result
+
+
+def _futures_spot_mean(scores):
+    valid = [v for v in scores.values() if _futures_spot_number(v) is not None]
+    return round(sum(valid) / len(valid), 4) if valid else 0.0
+
+
+def fetch_futures_spot(target_date, data, pro=None, previous_date=None, spot_history=None, fetcher=None):
+    """目标日缺失即中性；现货ETF/席位各自独立可用，前日仅计算日变化。"""
+    datetime.strptime(target_date, '%Y%m%d')
+    if previous_date is not None:
+        datetime.strptime(previous_date, '%Y%m%d')
+        if previous_date >= target_date:
+            raise ValueError('期现前交易日必须早于目标日')
+    fetcher = fetcher or _fetch_futures_spot_payload
+    items = []
+    current = {}
+    previous = {}
+    current_error = None
+    try:
+        csv_url = _futures_spot_urls(target_date, 'csv')
+        xml_url = _futures_spot_urls(target_date, 'xml')
+        current = _parse_futures_spot_daily(fetcher(csv_url), fetcher(xml_url), target_date, csv_url, xml_url)
+    except Exception as exc:
+        current_error = str(exc)[:240]
+        print(f'  Warning: futures-spot {target_date} unavailable: {current_error}')
+    actual_previous = previous_date
+    # 日变化必须比较目标日主力同一合约，避免换月把不同合约OI差误作增减仓。
+    main_contracts = {p: row['mainContract'] for p, row in current.items()}
+    if current and actual_previous is None:
+        for days in range(1, 8):
+            candidate = (datetime.strptime(target_date, '%Y%m%d') - timedelta(days=days)).strftime('%Y%m%d')
+            try:
+                previous = _parse_futures_spot_daily(
+                    fetcher(_futures_spot_urls(candidate, 'csv')), fetcher(_futures_spot_urls(candidate, 'xml')),
+                    candidate, _futures_spot_urls(candidate, 'csv'), _futures_spot_urls(candidate, 'xml'), main_contracts)
+                actual_previous = candidate
+                break
+            except Exception:
+                continue
+    elif current and actual_previous:
+        try:
+            previous = _parse_futures_spot_daily(
+                fetcher(_futures_spot_urls(actual_previous, 'csv')), fetcher(_futures_spot_urls(actual_previous, 'xml')),
+                actual_previous, _futures_spot_urls(actual_previous, 'csv'), _futures_spot_urls(actual_previous, 'xml'), main_contracts)
+        except Exception as exc:
+            print(f'  Warning: futures-spot previous {actual_previous} unavailable: {str(exc)[:100]}')
+    etf_amounts = _futures_spot_etf_amounts(data, target_date)
+    position_scores = _futures_spot_position_scores(data, target_date)
+    etf_scores, basis_scores, structure_scores = {}, {}, {}
+    for product, index_name in CFFEX_PRODUCTS:
+        index_code = FUTURES_SPOT_INDICES[product]
+        cur = current.get(product)
+        history = dict((spot_history or {}).get(index_code) or {})
+        if cur and (history.get(target_date) is None or (actual_previous and history.get(actual_previous) is None)):
+            try:
+                history.update(_futures_spot_spot_history(pro, index_code, target_date, actual_previous))
+            except Exception as exc:
+                print(f'  Warning: futures-spot spot {index_code} unavailable: {str(exc)[:100]}')
+        spot_close = _futures_spot_number(history.get(target_date)) if cur else None
+        previous_spot = _futures_spot_number(history.get(actual_previous)) if cur and actual_previous else None
+        prev = previous.get(product) if cur else None
+        basis_bp = ((cur['futuresClose'] - spot_close) / spot_close * 10000
+                    if cur and spot_close and spot_close > 0 else None)
+        previous_basis = ((prev['futuresClose'] - previous_spot) / previous_spot * 10000
+                          if prev and previous_spot and previous_spot > 0 else None)
+        basis_change = round(basis_bp - previous_basis, 2) if basis_bp is not None and previous_basis is not None else None
+        oi_change = (cur['openInterest'] - prev['openInterest']) if cur and prev else None
+        oi_change_pct = (round(oi_change / prev['openInterest'] * 100, 4)
+                         if oi_change is not None and prev['openInterest'] > 0 else None)
+        etf_amt = etf_amounts.get(product)
+        etf_scores[product] = _futures_spot_clamp(etf_amt / 20) if etf_amt is not None else None
+        basis_scores[product] = (round(0.5 * _futures_spot_clamp(basis_bp / 50)
+                                       + 0.5 * _futures_spot_clamp((basis_change or 0) / 10), 4)
+                                 if basis_bp is not None else None)
+        structure_scores[product] = (round(_futures_spot_clamp(basis_change / 10)
+                                           * min(abs(oi_change_pct) / 2, 1), 4)
+                                     if basis_change is not None and oi_change_pct is not None else None)
+        items.append({
+            'indexName': index_name, 'indexCode': index_code, 'product': product,
+            'status': 'ok' if cur else 'unavailable', 'tradeDate': target_date if cur else None,
+            'mainContract': cur['mainContract'] if cur else None,
+            'futuresClose': cur['futuresClose'] if cur else None, 'volume': cur['volume'] if cur else None,
+            'spotClose': round(spot_close, 4) if spot_close is not None else None,
+            'spotTradeDate': target_date if spot_close is not None else None,
+            'previousTradeDate': actual_previous if prev else None,
+            'basisBp': round(basis_bp, 2) if basis_bp is not None else None,
+            'basisChangeBp': basis_change, 'openInterest': cur['openInterest'] if cur else None,
+            'oiChange': oi_change, 'oiChangePct': oi_change_pct,
+            'structureSignal': _futures_spot_structure(basis_change, oi_change),
+            'etfAmt1': etf_amt, 'etfScore': etf_scores[product], 'basisScore': basis_scores[product],
+            'structureScore': structure_scores[product], 'positionScore': position_scores.get(product),
+            'sourceUrl': cur['sourceUrl'] if cur else _futures_spot_urls(target_date, 'csv'),
+            'xmlSourceUrl': cur['xmlSourceUrl'] if cur else _futures_spot_urls(target_date, 'xml'),
+        })
+    components = {
+        'etf': {'score': _futures_spot_mean(etf_scores),
+                'available': sum(v is not None for v in etf_scores.values()), 'weight': 0.30},
+        'basis': {'score': _futures_spot_mean(basis_scores),
+                  'available': sum(v is not None for v in basis_scores.values()), 'weight': 0.35},
+        'structure': {'score': _futures_spot_mean(structure_scores),
+                      'available': sum(v is not None for v in structure_scores.values()), 'weight': 0.15},
+        'positions': {'score': _futures_spot_mean(position_scores),
+                      'available': sum(v is not None for v in position_scores.values()), 'weight': 0.20},
+    }
+    composite = round(sum(FUTURES_SPOT_COMPONENT_WEIGHTS[k] * v['score'] for k, v in components.items()), 4)
+    return {
+        'requestedDate': target_date, 'previousTradeDate': actual_previous if previous else None,
+        'source': '中金所每日行情/前20席位 + 项目ETF份额 + Tushare指数日线（缺失时东财备用）',
+        'weight': FUTURES_SPOT_WEIGHT, 'maxAdjustment': FUTURES_SPOT_WEIGHT,
+        'componentWeights': dict(FUTURES_SPOT_COMPONENT_WEIGHTS), 'components': components,
+        'compositeScore': composite, 'waterAdjustment': round(FUTURES_SPOT_WEIGHT * composite, 4),
+        'futuresTemperature': '偏多' if composite > 0.15 else ('偏空' if composite < -0.15 else '中性'),
+        'status': 'ok' if current else 'unavailable', 'error': current_error, 'items': items,
+        'note': ('总水温=原水温分(暖1/平0/冷-1)×90% + 期现综合分×10%。期现内部ETF30%、基差35%、'
+                 '基差×OI辅助15%、前20席位20%；缺项记0且固定权重不归一化。基差分=50%×clamp(基差bp/50)'
+                 '+50%×clamp(基差日变bp/10)；OI仅配合基差日变解释，不单独定方向。期限结构不纳入评分。'
+                 '此调整不进入原水温门控，不改变窗口、参考仓位、宽基排序及周RSI6极端强制开窗。'),
+    }
+
+
+def apply_futures_spot_water(data):
+    """原temp原样保留；数值水温可重复执行，ETF/席位不会重复累计。"""
+    futures = data.get('futuresSpot')
+    if not isinstance(futures, dict):
+        return
+    margin = (data.get('bondData') or {}).get('marginTrading') or {}
+    base_temp = margin.get('temp') or (data.get('longWindow') or {}).get('temp') or ''
+    base_score = 1 if '暖' in base_temp else (-1 if '冷' in base_temp else 0)
+    composite = _futures_spot_clamp(_futures_spot_number(futures.get('compositeScore')) or 0)
+    adjustment = round(FUTURES_SPOT_WEIGHT * composite, 4)
+    score = round((1 - FUTURES_SPOT_WEIGHT) * base_score + adjustment, 4)
+    futures.update({'baseTemp': base_temp, 'baseWaterScore': base_score,
+                    'compositeScore': composite, 'waterAdjustment': adjustment, 'waterScore': score,
+                    'futuresTemperature': '偏多' if composite > 0.15 else ('偏空' if composite < -0.15 else '中性')})
+    fields = {'baseWaterScore': base_score, 'futuresSpotScore': composite,
+              'futuresSpotWeight': FUTURES_SPOT_WEIGHT, 'futuresSpotAdjustment': adjustment,
+              'waterScore': score, 'futuresTemperature': futures['futuresTemperature']}
+    if isinstance(data.get('longWindow'), dict):
+        data['longWindow'].update(fields)
+    if isinstance(margin, dict):
+        margin.update(fields)
 
 
 def ensure_index_members(pro, trade_date):
@@ -10925,10 +11234,23 @@ def fetch_nt_upgrade(pro, trade_date, data):
     except Exception as e:
         print(f"  Warning: indexVol failed: {e}")
 
-    # ════════ 5. 中金所前20席位（轻量提醒，不改原结论/仓位/排序） ════════
+    # ════════ 5. 中金所前20席位 + 期现全景（10%数值水温，不改硬门控） ════════
     data['cffexPositions'] = fetch_cffex_positions(eff)
+    try:
+        data['futuresSpot'] = fetch_futures_spot(eff, data, pro=pro)
+    except Exception as exc:
+        # 现货ETF和席位仍可独立展示；整模块意外失败仅保持中性，不沿用旧期现分数。
+        data['futuresSpot'] = {
+            'requestedDate': eff, 'previousTradeDate': None, 'weight': FUTURES_SPOT_WEIGHT,
+            'maxAdjustment': FUTURES_SPOT_WEIGHT, 'componentWeights': dict(FUTURES_SPOT_COMPONENT_WEIGHTS),
+            'components': {k: {'score': 0.0, 'available': 0, 'weight': w}
+                           for k, w in FUTURES_SPOT_COMPONENT_WEIGHTS.items()},
+            'compositeScore': 0.0, 'waterAdjustment': 0.0, 'futuresTemperature': '中性',
+            'status': 'unavailable', 'error': str(exc)[:240], 'items': [],
+        }
+        print(f'  Warning: futuresSpot failed (neutral): {str(exc)[:100]}')
 
-    # ════════ 6. 自动短评 ════════
+    # ════════ 6. 自动短评（最终窗口构建后再生成一次，以追加期现理由） ════════
     try:
         data['nationalTeamComment'] = _build_nt_comment(data)
         print(f"  nationalTeamComment: {data['nationalTeamComment'][:60]}...")
@@ -11103,22 +11425,33 @@ def _build_nt_comment_core(data):
 
 
 def _build_nt_comment(data):
-    """保留原短评逐字不变，仅在理由末尾追加目标日有效的净空提醒。"""
+    """原结论与原IM提醒逐字保留；期现非中性时至多追加一句理由。"""
     comment = _build_nt_comment_core(data)
     cffex = data.get('cffexPositions') or {}
     requested_date = cffex.get('requestedDate')
-    if not isinstance(requested_date, str) or not re.fullmatch(r'\d{8}', requested_date):
-        return comment
-    items = cffex.get('items')
-    if not isinstance(items, list):
-        return comment
-    by_product = {item.get('product'): item for item in items if isinstance(item, dict)}
     alerts = []
-    for product, index_name in CFFEX_PRODUCTS:
-        item = by_product.get(product)
-        if _cffex_valid_item(item, product, requested_date) and item['alert']:
-            alerts.append(f'{index_name}前20席位净空且空单增加，偏空提醒')
-    return comment + ('；'.join(alerts) + '。' if alerts else '')
+    if isinstance(requested_date, str) and re.fullmatch(r'\d{8}', requested_date):
+        by_product = {item.get('product'): item for item in cffex.get('items') or []
+                      if isinstance(item, dict)}
+        for product, index_name in CFFEX_PRODUCTS:
+            item = by_product.get(product)
+            if _cffex_valid_item(item, product, requested_date) and item['alert']:
+                alerts.append(f'{index_name}前20席位净空且空单增加，偏空提醒')
+    comment += '；'.join(alerts) + '。' if alerts else ''
+    futures = data.get('futuresSpot') or {}
+    direction = futures.get('futuresTemperature')
+    if direction not in ('偏多', '偏空'):
+        return comment
+    labels = {'etf': ('ETF资金偏流入', 'ETF资金偏流出'), 'basis': ('主力基差偏强', '主力基差偏弱'),
+              'structure': ('基差×OI偏多', '基差×OI偏空'), 'positions': ('前20席位偏多', '前20席位偏空')}
+    reasons = []
+    for key, (positive, negative) in labels.items():
+        component = (futures.get('components') or {}).get(key) or {}
+        score = _futures_spot_number(component.get('score'))
+        if component.get('available') and score is not None and abs(score) >= 0.05:
+            reasons.append(positive if score > 0 else negative)
+    detail = '、'.join(reasons) if reasons else '各分项综合'
+    return comment + f'期现全景{direction}：{detail}，仅按10%权重调整数值总水温。'
 
 
 # ══════════════════════════════════════════════════════════════
@@ -11635,8 +11968,9 @@ def main():
         print(f"  Warning: broadObservation failed (locked): {e}")
     try:
         build_long_window(data)
+        data['nationalTeamComment'] = _build_nt_comment(data)
     except Exception as e:
-        print(f"  Warning: longWindow failed: {e}")
+        print(f"  Warning: longWindow/finalComment failed: {e}")
     # 任务116高股息在本批RSI6证据之后独立构建；任何异常清旧，超跌估值仍走原模块。
     try:
         build_index_dividend_watch(pro, trade_date, data)
