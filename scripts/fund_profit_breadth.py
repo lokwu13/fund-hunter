@@ -22,8 +22,40 @@ CACHE_PATH = Path(__file__).resolve().parent / 'cache' / 'fund_profit_breadth.js
 SOURCE_URL = 'https://fund.eastmoney.com/data/fundranking.html'
 RANK_URL = 'https://fund.eastmoney.com/data/rankhandler.aspx'
 SOURCE_NAME = '天天基金公开净值排行'
+DAILY_GROWTH_BINS = (
+    ('ge_5', '≥+5%'),
+    ('3_5', '+3~+5%'),
+    ('1_3', '+1~+3%'),
+    ('0_1', '0~+1%'),
+    ('flat', '平盘'),
+    ('neg1_0', '-1~0%'),
+    ('neg3_neg1', '-3~-1%'),
+    ('neg5_neg3', '-5~-3%'),
+    ('le_neg5', '≤-5%'),
+)
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+
+
+def _daily_growth_bin(value):
+    """Classify one finite Decimal with explicit, non-overlapping boundaries."""
+    if value >= 5:
+        return 'ge_5'
+    if value >= 3:
+        return '3_5'
+    if value >= 1:
+        return '1_3'
+    if value > 0:
+        return '0_1'
+    if value == 0:
+        return 'flat'
+    if value > -1:
+        return 'neg1_0'
+    if value > -3:
+        return 'neg3_neg1'
+    if value > -5:
+        return 'neg5_neg3'
+    return 'le_neg5'
 
 
 def _iso_date(value):
@@ -113,6 +145,7 @@ def parse_rank_response(response_text, trade_date):
         raise ValueError('fund rank response is not a complete single page')
 
     counts = Counter()
+    distribution_counts = Counter()
     dates = Counter()
     codes = set()
     for index, raw in enumerate(raw_rows):
@@ -148,11 +181,13 @@ def parse_rank_response(response_text, trade_date):
         if not value.is_finite():
             raise ValueError(f'non-finite daily growth for {code}')
         counts['profit' if value > 0 else 'loss' if value < 0 else 'flat'] += 1
+        distribution_counts[_daily_growth_bin(value)] += 1
         dates[disclosed] += 1
 
     total = len(raw_rows)
     valid = counts['profit'] + counts['loss'] + counts['flat']
-    if not valid or valid + counts['missing'] != total:
+    distribution_total = sum(distribution_counts[key] for key, _ in DAILY_GROWTH_BINS)
+    if not valid or valid + counts['missing'] != total or distribution_total != valid:
         raise ValueError('no valid daily growth or classification mismatch')
     primary_date, primary_count = min(dates.items(), key=lambda item: (-item[1], item[0]))
     return {
@@ -164,6 +199,17 @@ def parse_rank_response(response_text, trade_date):
         'counts': {
             key: {'count': counts[key], 'pct': _pct(counts[key], total)}
             for key in ('profit', 'loss', 'flat', 'missing')
+        },
+        'distribution': {
+            'tradeDate': max(dates),
+            'validTotal': valid,
+            'totalCount': distribution_total,
+            'totalPct': _pct(distribution_total, valid),
+            'bins': [
+                {'key': key, 'label': label, 'count': distribution_counts[key],
+                 'pct': _pct(distribution_counts[key], valid)}
+                for key, label in DAILY_GROWTH_BINS
+            ],
         },
         'asOf': max(dates),
         'primaryDate': primary_date,

@@ -408,6 +408,18 @@ export interface FundData {
     validCount: number;
     validPct: number;
     counts: Record<'profit' | 'loss' | 'flat' | 'missing', { count: number; pct: number }>;
+    distribution?: {
+      tradeDate: string;
+      validTotal: number;
+      totalCount: number;
+      totalPct: number;
+      bins: Array<{
+        key: 'ge_5' | '3_5' | '1_3' | '0_1' | 'flat' | 'neg1_0' | 'neg3_neg1' | 'neg5_neg3' | 'le_neg5';
+        label: string;
+        count: number;
+        pct: number;
+      }>;
+    };
     asOf: string;
     primaryDate: string;
     primaryDateValidCount: number;
