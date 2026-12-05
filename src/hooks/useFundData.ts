@@ -662,6 +662,13 @@ export interface FundData {
       pattern?: '杯柄型' | '底部平台型' | '底部整理' | '收缩型' | 'VCP收缩型' | '旗形整理' | '平台整理' | '长平台整理';
       patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'qualified' | 'fuzzy';
       patternLabel?: string;
+      classicScore?: number;
+      classicLabel?: '经典度高' | '经典度较高' | '经典度一般' | '瑕疵参考';
+      classicNote?: string;
+      classicComponents?: Array<{
+        key: string; label: string; score: number; maxScore: number; note: string;
+      }>;
+      futureDataUsed?: false;
       track?: 'reson' | 'cherry' | 'reserve';
       displayGroup?: 'resonance' | 'pattern_observation';
       reserveReasons?: string[];

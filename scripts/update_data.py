@@ -2901,6 +2901,276 @@ def _funnel_sector_link(sector, core_sectors, watch_sectors, flow, trade_date, s
             'sectorLinkReason': '未命中核心/观察联动；不隐藏形态，不作为重大排雷'}
 
 
+# ── 杯柄 / VCP 经典度：只解释和排序既有候选，不参与任何入选硬门 ──
+_CLASSIC_PATTERN_ORDER = {'VCP收缩型': 0, '杯柄型': 1, '底部整理': 2, '超窄幅整理': 2,
+                          '底部平台型': 2, '平台整理': 3, '旗形整理': 4}
+
+
+def _classic_number(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _classic_component(components, key, label, score, maximum, note):
+    components.append({'key': key, 'label': label, 'score': round(max(0.0, min(score, maximum)), 1),
+                       'maxScore': maximum, 'note': note})
+
+
+def _classic_distance(item, source):
+    bp = item.get('buyPoint') or {}
+    value = _classic_number(bp.get('distanceToPivotPct'))
+    if value is None:
+        value = _classic_number((source or {}).get('distPct'))
+    if value is None:
+        value = _classic_number(item.get('distMain'))
+    return value
+
+
+def _classic_distance_component(components, item, source, maximum):
+    value = _classic_distance(item, source)
+    distance = abs(value) if value is not None else None
+    if distance is None:
+        score = 0.0
+    elif distance <= 2:
+        score = maximum
+    elif distance <= 4:
+        score = maximum * 0.8
+    elif distance <= 5:
+        score = maximum * 0.6
+    elif distance <= 8:
+        score = maximum * 0.4
+    elif distance <= 12:
+        score = maximum * 0.2
+    else:
+        score = 0.0
+    _classic_component(components, 'pivotDistance', '距枢轴', score, maximum,
+                       f"识别窗口距枢轴{value:.2f}%" if value is not None else '距枢轴证据缺失')
+
+
+def _classic_daily_trend_component(components, item, source, maximum):
+    evidence = item.get('vcpDailyTrend') or (source or {}).get('dailyTrend') or {}
+    passed = item.get('dailyTrendPass')
+    if passed is None:
+        passed = (source or {}).get('dailyTrendPass', evidence.get('pass'))
+    score = maximum if passed is True else 0.0
+    values = ('；'.join(f"{key.upper()}={evidence[key]}" for key in ('close', 'ma50', 'ma150', 'ma200')
+                       if evidence.get(key) is not None) or '均线数值缺失')
+    _classic_component(components, 'dailyTrend', '日线趋势', score, maximum,
+                       ('close>MA50>MA150>MA200通过' if passed is True else '日线严格多头未通过/证据缺失')
+                       + '；' + values)
+
+
+def _classic_finish(item, components):
+    raw = sum(c['score'] for c in components)
+    defects = list(item.get('defects') or [])
+    score = int(round(min(raw, 69.0) if defects else raw))
+    label = ('瑕疵参考' if defects else '经典度高' if score >= 85 else
+             '经典度较高' if score >= 75 else '经典度一般')
+    note = '；'.join(f"{c['label']} {c['score']:g}/{c['maxScore']:g}（{c['note']}）" for c in components)
+    if defects:
+        note += '；存在瑕疵：' + '、'.join(defects) + '，经典度封顶69且不得升精选'
+    note += '。仅使用识别日及此前证据，不读取突破后收益；经典度只表示形态完整度，不是胜率或荐股分'
+    return {'classicScore': score, 'classicLabel': label, 'classicNote': note,
+            'classicComponents': components, 'futureDataUsed': False}
+
+
+def _classic_cup_assessment(item):
+    cup = item.get('cupHandle') or {}
+    if not cup:
+        return None
+    components = []
+    depth = _classic_number(cup.get('cupDepth'))
+    depth_score = (15 if depth is not None and 15 <= depth <= 30 else
+                   11 if depth is not None and 12 <= depth <= 33 else 0)
+    _classic_component(components, 'cupDepth', '杯深', depth_score, 15,
+                       f"杯深{depth:.2f}%；15%~30%为经典高分区，硬门12%~33%不变"
+                       if depth is not None else '杯深证据缺失')
+    bottom_days = _classic_number(cup.get('bottomZoneDays'))
+    _classic_component(components, 'cupShape', 'U形杯底', 5 if bottom_days is not None and bottom_days >= 3 else 0, 5,
+                       f"杯底3%区域停留{bottom_days:g}日；至少3日" if bottom_days is not None else 'U形杯底证据缺失')
+    position = _classic_number(cup.get('handlePosition'))
+    position_score = (15 if position is not None and 0.50 <= position <= 0.85 else
+                      12 if position is not None and 0.85 < position <= 1.0 else
+                      10 if position is not None and 0.45 <= position < 0.50 else 0)
+    _classic_component(components, 'handlePosition', '柄位', position_score, 15,
+                       f"柄底位于杯体{position * 100:.1f}%高度；上半区更经典"
+                       if position is not None else '柄位证据缺失')
+    amplitude = _classic_number(cup.get('amplitude'))
+    amplitude_score = (15 if amplitude is not None and amplitude <= 6 else
+                       12 if amplitude is not None and amplitude <= 8 else
+                       9 if amplitude is not None and amplitude <= 10 else 0)
+    _classic_component(components, 'handleAmplitude', '柄振幅', amplitude_score, 15,
+                       f"柄振幅{amplitude:.2f}%；≤6%最紧，既有10%硬门不变"
+                       if amplitude is not None else '柄振幅证据缺失')
+    vol_ratio = _classic_number(cup.get('volRatio'))
+    tail_ratio = _classic_number(cup.get('tailRatio'))
+    volume_score = (10 if vol_ratio is not None and vol_ratio <= 0.80 else
+                    8 if vol_ratio is not None and vol_ratio <= 0.95 else
+                    6 if vol_ratio is not None and vol_ratio < 1 else 0)
+    volume_score += (5 if tail_ratio is not None and tail_ratio <= 1.0 else
+                     3 if tail_ratio is not None and tail_ratio <= 1.20 else 0)
+    _classic_component(components, 'handleVolume', '柄/杯量能', volume_score, 15,
+                       f"柄/杯均量比{vol_ratio if vol_ratio is not None else '—'}；"
+                       f"柄末段量比{tail_ratio if tail_ratio is not None else '—'}；总体清淡优先，允许末端温和放量")
+    recovery = _classic_number(cup.get('pivotRecovery'))
+    overshoot = _classic_number(cup.get('rightSideOvershootPct'))
+    pivot_score = (8 if recovery is not None and recovery >= 98 else
+                   6 if recovery is not None and recovery >= 95 else
+                   4 if recovery is not None and recovery >= 92 else 0)
+    pivot_score += (7 if overshoot is not None and overshoot <= 0 else
+                    6 if overshoot is not None and overshoot <= 2 else
+                    4 if overshoot is not None and overshoot <= 5 else 0)
+    _classic_component(components, 'pivotRecovery', '杯沿收复', pivot_score, 15,
+                       f"枢轴/左杯沿{recovery if recovery is not None else '—'}%；"
+                       f"右侧超杯沿{overshoot if overshoot is not None else '—'}%；92%与5%硬门不变")
+    weekly = cup.get('weeklyTrend') or {}
+    ma_bull = weekly.get('maBull150_200') is True
+    weekly_pass = weekly.get('pass') is True
+    weekly_score = 10 if weekly_pass and ma_bull else (6 if ma_bull and weekly.get('bollPass') is True else 0)
+    _classic_component(components, 'weeklyTrend', '周趋势', weekly_score, 10,
+                       f"周MA150>MA200={'是' if ma_bull else '否/缺失'}；周BOLL趋势={'通过' if weekly_pass else '包容/未通过'}；原硬门不变")
+    _classic_distance_component(components, item, cup, 10)
+    return _classic_finish(item, components)
+
+
+def _classic_swing_vcp_assessment(item, swing):
+    components = []
+    contractions = [_classic_number(x) for x in (swing.get('contractions') or [])]
+    contractions = [x for x in contractions if x is not None]
+    count = len(contractions)
+    count_score = 10 if 3 <= count <= 4 else (8 if 5 <= count <= 6 else (7 if count == 2 else 0))
+    _classic_component(components, 'contractionCount', '收缩次数', count_score, 10,
+                       f"识别到{count}次；3~4次最清晰，5~6次仍可参考")
+    last = contractions[-1] if contractions else None
+    last_score = (20 if last is not None and last <= 8 else
+                  18 if last is not None and last <= 10 else
+                  10 if last is not None and last <= 15 else 0)
+    _classic_component(components, 'lastContraction', '末次收缩', last_score, 20,
+                       f"末次振幅{last:.2f}%；理想3%~8%" if last is not None else '末次收缩证据缺失')
+    ratio = last / contractions[0] if contractions and contractions[0] > 0 else None
+    ratio_score = (15 if ratio is not None and ratio <= 0.50 else
+                   13 if ratio is not None and ratio <= 0.67 else
+                   10 if ratio is not None and ratio <= 0.80 else
+                   7 if ratio is not None and ratio < 1 else 0)
+    _classic_component(components, 'contractionRatio', '末/首收缩', ratio_score, 15,
+                       f"末/首振幅比{ratio:.3f}；右侧明显紧于左侧更经典" if ratio is not None else '首末收缩比缺失')
+    first_vol, last_vol = _classic_number(swing.get('volFirst')), _classic_number(swing.get('volLast'))
+    vol_ratio = last_vol / first_vol if first_vol is not None and first_vol > 0 and last_vol is not None else None
+    vol_score = (15 if vol_ratio is not None and vol_ratio <= 0.60 else
+                 12 if vol_ratio is not None and vol_ratio <= 0.80 else
+                 9 if vol_ratio is not None and vol_ratio < 1 else 0)
+    _classic_component(components, 'firstLastVolume', '首末均量', vol_score, 15,
+                       f"末/首均量比{vol_ratio:.3f}；总体量缩" if vol_ratio is not None else '首末均量证据缺失')
+    volume_ma = swing.get('volumeMA') or {}
+    ma_ratio = _classic_number(volume_ma.get('ma10ToBase'))
+    ma_score = (10 if ma_ratio is not None and ma_ratio <= 0.80 else
+                8 if ma_ratio is not None and ma_ratio <= 1.0 else
+                5 if ma_ratio is not None and ma_ratio <= 1.20 else 0)
+    _classic_component(components, 'volumeMA', 'MA10/长均量', ma_score, 10,
+                       f"MA10/长均量={ma_ratio:.3f}；短均量低于长均量更经典" if ma_ratio is not None else '均量均线证据缺失')
+    _classic_daily_trend_component(components, item, swing, 15)
+    _classic_distance_component(components, item, swing, 15)
+    return _classic_finish(item, components)
+
+
+def _classic_fixed_vcp_assessment(item, fixed):
+    components = []
+    amplitude = _classic_number(fixed.get('amplitude'))
+    amp_score = (20 if amplitude is not None and amplitude <= 6 else
+                 17 if amplitude is not None and amplitude <= 8 else
+                 12 if amplitude is not None and amplitude <= 10.5 else 0)
+    _classic_component(components, 'fixedAmplitude', '区间振幅', amp_score, 20,
+                       f"固定区间振幅{amplitude:.2f}%；≤6%最紧" if amplitude is not None else '区间振幅缺失')
+    seg = [_classic_number(x) for x in (fixed.get('segAmps') or [])]
+    seg = [x for x in seg if x is not None]
+    strict = len(seg) >= 3 and all(seg[i] < seg[i - 1] for i in range(1, len(seg)))
+    adjacent = max((seg[i] / seg[i - 1] for i in range(1, len(seg)) if seg[i - 1] > 0), default=None)
+    seg_score = (20 if strict else 16 if adjacent is not None and adjacent <= 1.05 else
+                 13 if adjacent is not None and adjacent <= 1.10 else 0)
+    _classic_component(components, 'threeContractions', '三段收缩', seg_score, 20,
+                       f"三段振幅{'→'.join(f'{x:g}' for x in seg) if seg else '—'}%；严格递减最经典")
+    interval_vol = _classic_number(fixed.get('volRatio'))
+    interval_score = (15 if interval_vol is not None and interval_vol <= 0.75 else
+                      12 if interval_vol is not None and interval_vol <= 0.90 else
+                      9 if interval_vol is not None and interval_vol < 1 else 0)
+    _classic_component(components, 'intervalVolume', '区间/前段量', interval_score, 15,
+                       f"区间/前20日均量{interval_vol:.3f}" if interval_vol is not None else '阶段量比缺失')
+    first_vol, last_vol = _classic_number(fixed.get('volFirst')), _classic_number(fixed.get('volLast'))
+    vol_ratio = last_vol / first_vol if first_vol is not None and first_vol > 0 and last_vol is not None else None
+    first_last_score = (10 if vol_ratio is not None and vol_ratio <= 0.70 else
+                        8 if vol_ratio is not None and vol_ratio <= 0.85 else
+                        6 if vol_ratio is not None and vol_ratio < 1 else 0)
+    _classic_component(components, 'firstLastVolume', '首末均量', first_last_score, 10,
+                       f"末/首均量比{vol_ratio:.3f}" if vol_ratio is not None else '首末均量证据缺失')
+    _classic_daily_trend_component(components, item, fixed, 15)
+    _classic_distance_component(components, item, fixed, 20)
+    return _classic_finish(item, components)
+
+
+def _classic_low_vol_vcp_assessment(item, low):
+    structure = item.get('vcpStructure') or low.get('vcpStructure') or low
+    components = []
+    amplitude = _classic_number(structure.get('amplitudePct', structure.get('amplitude')))
+    amp_score = (25 if amplitude is not None and amplitude <= 4 else
+                 22 if amplitude is not None and amplitude <= 6 else
+                 18 if amplitude is not None and amplitude < 8 else 0)
+    _classic_component(components, 'lowVolAmplitude', '区间振幅', amp_score, 25,
+                       f"振幅{amplitude:.3f}%；严格<8%硬门不变" if amplitude is not None else '振幅证据缺失')
+    below = _classic_number(structure.get('belowVol20RatioPct'))
+    below_score = (30 if below is not None and below >= 98 else
+                   27 if below is not None and below >= 95 else
+                   23 if below is not None and below > 90 else 0)
+    _classic_component(components, 'belowVol20', '低于PIT VOL20', below_score, 30,
+                       f"低于VOL20占比{below:.3f}%；>90%硬门不变" if below is not None else 'PIT VOL20证据缺失')
+    days = _classic_number(structure.get('tradingDays', low.get('days')))
+    day_score = 10 if days is not None and 31 <= days <= 120 else (8 if days is not None and days > 120 else 0)
+    _classic_component(components, 'lowVolDays', '持续日数', day_score, 10,
+                       f"持续{days:g}个交易日；至少31日" if days is not None else '持续日数缺失')
+    _classic_daily_trend_component(components, item, low, 20)
+    _classic_distance_component(components, item, low, 15)
+    return _classic_finish(item, components)
+
+
+def _classic_pattern_assessment(item):
+    """仅处理已识别的杯柄/VCP；不补造缺失结构，不使用任何未来数据。"""
+    pattern = item.get('pattern')
+    if pattern == '杯柄型':
+        return _classic_cup_assessment(item)
+    if pattern != 'VCP收缩型':
+        return None
+    entry = item.get('vcpEntryId')
+    low = item.get('lowVolTight')
+    fixed = item.get('fixedBase')
+    if entry == 'low_vol_tight' or low:
+        return _classic_low_vol_vcp_assessment(item, low or item)
+    # 旧快照的fixedBase可能未回填vcpEntryId，实际结构优先于缺失的旧标记。
+    if entry == 'fixed_base' or fixed:
+        return _classic_fixed_vcp_assessment(item, fixed or item)
+    daily, weekly = item.get('daily') or {}, item.get('weekly') or {}
+    swing = daily if daily.get('contractions') else weekly
+    return _classic_swing_vcp_assessment(item, swing) if swing else None
+
+
+def _pattern_classic_sort_key(item, track_rank=None):
+    """保持轨道/瑕疵/形态/资金优先级，只在同层内以经典度和距枢轴排序。"""
+    key = [track_rank.get(item.get('track'), 3)] if track_rank is not None else []
+    money = item.get('moneyConfirmation')
+    money_ready = (money.get('confirmed') if isinstance(money, dict)
+                   else (item.get('mfDays') or 0) >= 6)
+    score = _classic_number(item.get('classicScore'))
+    bp = item.get('buyPoint') or {}
+    distance = _classic_number(bp.get('distanceToPivotPct'))
+    if distance is None:
+        distance = _classic_number(item.get('distPct'))
+    if distance is None:
+        distance = _classic_number(item.get('distMain'))
+    key.extend([1 if item.get('defects') else 0,
+                _CLASSIC_PATTERN_ORDER.get(item.get('pattern'), 4),
+                0 if money_ready else 1, 1 if score is None else 0,
+                -score if score is not None else 0,
+                distance if distance is not None else 99])
+    return tuple(key)
+
+
 def _funnel_pattern_decision(item, sm_days):
     """非共振精选的独立分层；不修改pattern及历史识别证据。"""
     pattern = item.get('pattern')
@@ -3253,8 +3523,8 @@ def build_funnel(data):
               + '；observationRows只作补漏，linkEligible=false')
 
     # ── 第3步 个股形态：共振组 / 形态观察组；原track仅保留为观察子层 ──
-    # 正常items及其排序不变；patternCandidates仅补回被每组10只展示上限截断的
-    # 非共振候选。排雷股不进入正常、模糊或观察展示，仍在第4步单列。
+    # 正常items保留原展示上限；patternCandidates仅补回被每组10只上限截断的非共振候选。
+    # 经典度只改变同瑕疵/形态/资金层排序；排雷股仍在第4步单列。
     sel_sectors = {r['sector'] for r in step2_rows if r.get('linkEligible')}
     watch_sectors = {r['sector'] for r in observation_rows}
     mf_cache = _load_json_cache(MINE_MF_CACHE_PATH, {})
@@ -3280,6 +3550,7 @@ def build_funnel(data):
         reson = bool(it.get('sector') and it['sector'] in sel_sectors)
         sm_days = _smart_money_days(it['code'])
         decision = _funnel_pattern_decision(it, sm_days)
+        classic = _classic_pattern_assessment(it) or {}
         cherry = decision['cherry']
         track = 'reson' if reson else ('cherry' if cherry else 'reserve')
         sector_link = _funnel_sector_link(it.get('sector'), sel_sectors, watch_sectors,
@@ -3300,7 +3571,7 @@ def build_funnel(data):
                    'smartMoneyPosDays': sm_days, 'reserveReasons': list(reserve_reasons),
                    'observationOrigin': observation_origin,
                    'patternQuality': decision['patternQuality'], 'patternLabel': decision['patternLabel'],
-                   'moneyConfirmation': decision['moneyConfirmation'], **sector_link})
+                   'moneyConfirmation': decision['moneyConfirmation'], **classic, **sector_link})
         item_by_code[it['code']] = it
         step3_rows.append({'code': it['code'], 'name': it['name'], 'pattern': it.get('pattern'),
                            'stage': it.get('stage'), 'sector': it.get('sector'),
@@ -3325,6 +3596,7 @@ def build_funnel(data):
                            **sector_link,
                            'patternQuality': decision['patternQuality'], 'patternLabel': decision['patternLabel'],
                            'moneyConfirmation': decision['moneyConfirmation'],
+                           **classic,
                            'entryTier': it.get('entryTier') or 'qualified',
                            'defects': list(it.get('defects') or []),
                            'reserveReasons': reserve_reasons,
@@ -3352,8 +3624,7 @@ def build_funnel(data):
                            'historyExclusionReason': (it.get('cupHandle') or {}).get('historyExclusionReason'),
                            'mine': False, 'star': bool(it.get('star'))})
     track_rank = {'reson': 0, 'cherry': 1, 'reserve': 2}
-    step3_rows.sort(key=lambda r: (track_rank[r['track']], 1 if r.get('defects') else 0,
-                                   r['distPct'] if r['distPct'] is not None else 99))
+    step3_rows.sort(key=lambda r: _pattern_classic_sort_key(r, track_rank))
     n_reson = sum(1 for r in step3_rows if r['track'] == 'reson')
     n_cherry = sum(1 for r in step3_rows if r['track'] == 'cherry')
     n_reserve = sum(1 for r in step3_rows if r['track'] == 'reserve')
@@ -3361,7 +3632,7 @@ def build_funnel(data):
     vcp_block['observationItems'] = [item_by_code[r['code']] for r in step3_rows if r['track'] != 'reson']
     vcp_block['droppedByMine'] = dropped_by_mine
     vcp_block['displayPolicy'] = {
-        'resonance': '仅原items中第2步入选板块的形态股；资格、排序、高亮和数量保持原口径',
+        'resonance': '仅原items中第2步入选板块的形态股；资格、高亮和数量保持原口径；同层按经典度排序',
         'observation': 'cherry+reserve；只补回原每组10只上限截断的非共振形态候选，排雷股硬排除',
         'normalCountsUnchanged': True,
         'mineExcludedFromAllAdmissionGroups': True,
@@ -10230,6 +10501,7 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                               'mfDays': sm_days,
                               'sectorFit': fit_txt, 'advice': advice,
                               'daily': d_lv, 'weekly': w_lv})
+                items[-1].update(_classic_pattern_assessment(items[-1]) or {})
                 # 只登记当前正式入选且尚未突破的VCP/底部孕育证据；资格门本身不因历史功能改变。
                 if (not main_lv.get('patternEpisode') and not main_lv.get('breakout')
                         and pattern in ('VCP收缩型', '底部整理', '底部平台型')):
@@ -10250,13 +10522,9 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
             except Exception as e:
                 print(f'  Warning: vcpStocks scan {code} failed: {str(e)[:60]}')
                 continue   # 逐股防护：单票失败不拖垮全池扫描（2026-10-01 晚 全覆盖兜底）
-        # 统一平台只保留一个排序组，组内资金确认优先、再按距枢轴升序。
-        pat_order = {'VCP收缩型': 0, '杯柄型': 1, '底部整理': 2, '超窄幅整理': 2, '底部平台型': 2,
-                     '平台整理': 3, '旗形整理': 4}
-        items.sort(key=lambda x: (1 if x.get('defects') else 0,
-                                  pat_order.get(x['pattern'], 4),
-                                  0 if x.get('mfDays', 0) >= 6 else 1,
-                                  x['distMain']))
+        # 入选硬门不变；仅在同瑕疵/形态/资金层内按经典度，再按距枢轴排序。
+        pat_order = _CLASSIC_PATTERN_ORDER
+        items.sort(key=_pattern_classic_sort_key)
         grouped = []
         group_counts = {}
         for it in items:

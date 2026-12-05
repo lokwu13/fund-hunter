@@ -1095,6 +1095,11 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                     ? `旗面${it.flag.days}天·振幅${it.flag.amplitude}%·旗杆+${it.flag.polePct}%·量比${it.flag.volRatio}·一年分位${it.histPct ?? '—'}%`
                                     : patternEvidenceText(it.patternEvidence)}
                                 >{isDefect ? `模糊·${it.patternLabel || it.pattern}` : isLowVolTight ? 'VCP·低量窄幅' : it.cupHandle?.breakout ? ((it.cupHandle.breakoutAge ?? 0) <= 3 ? '🚀 杯柄突破初期' : '杯柄首次信号后观察') : it.patternLabel || it.pattern}</span>
+                                {it.classicScore != null && (
+                                  <span title={it.classicNote} className={`inline-block ml-1 rounded border px-1 py-0.5 text-[9px] font-semibold ${isDefect ? 'border-amber-200 bg-amber-50 text-amber-700' : it.classicScore >= 85 ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+                                    {it.classicLabel}·{it.classicScore}
+                                  </span>
+                                )}
                                 {isDefect && (
                                   <p className="text-[9px] font-semibold text-amber-700 bg-amber-100/70 rounded px-1 py-0.5 mt-1">
                                     瑕疵：{it.defects.join('、')}

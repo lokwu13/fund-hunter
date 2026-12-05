@@ -508,6 +508,11 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                 : r.patternEvidence ? patternEvidenceText(r.patternEvidence) : undefined}>
                                 {r.patternLabel || (r.vcpEntryId === 'low_vol_tight' ? 'VCP·低量窄幅' : r.pattern)}
                               </Badge>
+                              {r.classicScore != null && (
+                                <Badge variant="outline" title={r.classicNote} className={`text-[9px] h-4 px-1 ${r.defects?.length ? 'border-amber-200 text-amber-700 bg-amber-50' : r.classicScore >= 85 ? 'border-emerald-200 text-emerald-700 bg-emerald-50' : 'border-slate-200 text-slate-600 bg-slate-50'}`}>
+                                  {r.classicLabel}·{r.classicScore}
+                                </Badge>
+                              )}
                               <span className="text-[11px] text-slate-600">枢轴{r.pivot ?? '—'}</span>
                               <span className="text-[11px] text-slate-600">距枢轴{r.distPct ?? '—'}%</span>
                               <span className={`text-[10px] ${r.moneyConfirmation?.confirmed ? 'font-semibold text-emerald-700' : 'text-slate-500'}`} title={r.moneyConfirmation?.label}>
