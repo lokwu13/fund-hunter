@@ -144,10 +144,12 @@ function broadConclusion(data: any, step: any) {
 
 function sectorConclusion(data: any, step: any) {
   const rows = step.rows || [];
+  const observations = step.observationRows || [];
   const green = (data.vcpWatch?.items || []).filter((r: any) => r.signal === '🟢');
   const cups = data.vcpWatch?.cupItems || [];
   const parts = [
-    `入选${rows.length}${rows.length > 0 ? `：${shortNames(rows.map((r: any) => sectorRef(r.sector)))}` : ''}`,
+    `核心${rows.length}${rows.length > 0 ? `：${shortNames(rows.map((r: any) => sectorRef(r.sector)))}` : ''}`,
+    `观察${observations.length}（不升级核心共振）`,
     green.length > 0 ? `VCP强共振：${shortNames(green.map((r: any) => sectorRef(r.name)))}` : '',
     cups.length > 0
       ? `杯柄：${shortNames(cups.map((r: any) => `${sectorRef(r.name)}距枢轴${r.distPct}%${r.breakout ? '已放量' : '待放量'}`))}`
@@ -155,7 +157,7 @@ function sectorConclusion(data: any, step: any) {
   ].filter(Boolean);
   if (green.length === 0 && cups.length === 0) parts.push('VCP强共振/杯柄均无');
   if (rows.length === 0 && (step.dropped || []).length > 0) {
-    parts.push(`量门未过：${shortNames(step.dropped.map((r: any) => r.sector))}`);
+    parts.push(`原严格门掉落${step.dropped.length}，已归观察层`);
   }
   return parts.join('｜');
 }
@@ -163,8 +165,8 @@ function sectorConclusion(data: any, step: any) {
 const GUIDES: Record<string, string> = {
   window: 'standardWindow照常计算；任一六宽基当周动态RSI6≤20且行情新鲜即最后覆盖open；周内会变化',
   broad: '宽基形态＋超买超卖＋ETF，只点触发项',
-  sector: '主线入选＋VCP强共振＋杯柄；ETF仅用可靠映射',
-  vcp: '杯柄仅紧凑展示首次信号；高股息仅按各宽基自身周RSI6<20开对应成分正股息率前10榜，20整不触发',
+  sector: '核心沿用原严格门；观察层补漏但不升级共振；ETF仅用可靠映射',
+  vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；高股息仅按各宽基自身周RSI6<20开榜',
   mine: '入围标的资金、消息与交易风险排查',
 };
 
@@ -194,7 +196,8 @@ export function buildFunnelStepViews(data: any): FunnelStepView[] {
       const dividendText = dw?.visible
         ? `高股息${dw.triggeredCount || 0}个指数独立触发，各榜前10（合计展示${dw.count || 0}项）`
         : '高股息未展示（无指数自身严格周RSI6<20）';
-      conclusion = `形态合格${rows.length}只｜共振${count('reson')}·形态观察${count('cherry') + count('reserve')}（精选${count('cherry')}·储备${count('reserve')}）｜${dividendText}`;
+      const fixedBase = rows.filter((r: any) => r.patternQuality === 'fixed_base').length;
+      conclusion = `形态合格${rows.length}只｜共振${count('reson')}·形态观察${count('cherry') + count('reserve')}（精选${count('cherry')}·储备${count('reserve')}）${fixedBase ? `｜固定区间收缩${fixedBase}只（不升精选）` : ''}｜${dividendText}`;
     }
     return { ...step, conclusion, guide: GUIDES[step.key] || step.guide };
   });

@@ -660,6 +660,22 @@ export interface FundData {
       close: number;
       tag: string;
       pattern?: '杯柄型' | '底部平台型' | '底部整理' | '收缩型' | 'VCP收缩型' | '旗形整理' | '平台整理' | '长平台整理';
+      patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'qualified' | 'fuzzy';
+      patternLabel?: string;
+      track?: 'reson' | 'cherry' | 'reserve';
+      displayGroup?: 'resonance' | 'pattern_observation';
+      reserveReasons?: string[];
+      smartMoneyPosDays?: number;
+      moneyConfirmation?: {
+        positiveDays: number; requiredDays: number; smartMoneyPass: boolean;
+        intervalRequired: boolean; intervalNetInflow?: number | null;
+        intervalCoveragePct?: number | null; intervalPass?: boolean | null;
+        confirmed: boolean; label: string;
+      };
+      sectorLinkTier?: 'core' | 'watch' | 'neutral' | 'weak';
+      sectorLinkLabel?: string;
+      sectorLinkReason?: string;
+      inPool?: boolean;
       stage?: string;
       entryTier?: 'qualified' | 'fuzzy';
       defects?: string[];
@@ -713,7 +729,7 @@ export interface FundData {
       dailyTrendPass?: boolean | null;
       vcpGestation?: import('../sections/patternEvidence').VcpGestationEvidence | null;
       gestationPass?: boolean | null;
-      vcpEntryId?: 'low_vol_tight' | null;
+      vcpEntryId?: 'low_vol_tight' | 'fixed_base' | null;
       vcpEntryLabel?: '低量窄幅独立VCP' | null;
       vcpStructure?: import('../sections/patternEvidence').VcpLowVolTightEvidence | null;
       vcpAttribute?: {
@@ -1202,6 +1218,8 @@ export interface FundData {
       dropped?: Array<any>;
       excluded?: number;
       rows?: Array<any>;
+      observationRows?: Array<any>;
+      allRows?: Array<any>;
       bottomShapeRows?: Array<any>;
     }>;
   };

@@ -2882,6 +2882,85 @@ def update_step3_history(data):
         print(f"  Warning: update_step3_history failed (keep old): {e}")
 
 
+def _funnel_sector_link(sector, core_sectors, watch_sectors, flow, trade_date, sector_fit=None):
+    """板块联动只解释个股环境；watch 永不取得核心共振资格。"""
+    if sector in core_sectors:
+        return {'sectorLinkTier': 'core', 'sectorLinkLabel': '核心共振',
+                'sectorLinkReason': f'{trade_date} 原严格第2步核心板块；仅原items可进入reson'}
+    if sector in watch_sectors:
+        return {'sectorLinkTier': 'watch', 'sectorLinkLabel': '观察联动',
+                'sectorLinkReason': f'{trade_date} 第2步观察板块；不进入reson，也不改变核心排序'}
+    net20, net10 = (flow or {}).get('net20'), (flow or {}).get('net10')
+    weak = ('不配合' in str(sector_fit or '')
+            or (isinstance(net20, (int, float)) and isinstance(net10, (int, float))
+                and net20 < 0 and net10 < 0))
+    if weak:
+        return {'sectorLinkTier': 'weak', 'sectorLinkLabel': '板块偏弱',
+                'sectorLinkReason': '板块不配合或net20/net10均为负；只提示联动，不作为重大排雷'}
+    return {'sectorLinkTier': 'neutral', 'sectorLinkLabel': '板块中性',
+            'sectorLinkReason': '未命中核心/观察联动；不隐藏形态，不作为重大排雷'}
+
+
+def _funnel_pattern_decision(item, sm_days):
+    """非共振精选的独立分层；不修改pattern及历史识别证据。"""
+    pattern = item.get('pattern')
+    defects = list(item.get('defects') or [])
+    entry = item.get('vcpEntryId')
+    fixed = bool(pattern == 'VCP收缩型'
+                 and (entry == 'fixed_base' or item.get('fixedBase')))
+    quality = ('fixed_base' if fixed else
+               'low_vol_tight' if pattern == 'VCP收缩型' and entry == 'low_vol_tight' else
+               'strict' if pattern == 'VCP收缩型' else
+               'fuzzy' if defects else 'qualified')
+    label = '固定区间收缩' if fixed else pattern
+    evidence = item.get('patternEvidence') or {}
+    interval_net = evidence.get('intervalNetInflow')
+    interval_pass = bool(pattern in ('平台整理', '底部整理')
+                         and evidence.get('moneyflowCoveragePct') == 100
+                         and isinstance(interval_net, (int, float)) and not isinstance(interval_net, bool)
+                         and interval_net > 0)
+    interval_required = pattern in ('平台整理', '底部整理')
+    required_days = 4 if interval_required else 6
+    smart_pass = sm_days >= required_days
+    money = {
+        'positiveDays': sm_days, 'requiredDays': required_days, 'smartMoneyPass': smart_pass,
+        'intervalRequired': interval_required,
+        'intervalNetInflow': interval_net if interval_required else None,
+        'intervalCoveragePct': evidence.get('moneyflowCoveragePct') if interval_required else None,
+        'intervalPass': interval_pass if interval_required else None,
+        'confirmed': bool(smart_pass and (interval_pass if interval_required else True)),
+        'label': (f'近10日主力净流入{sm_days}天（精选需≥{required_days}天）'
+                  + (f'；完整区间净流入{interval_net}亿元' if interval_required else '')),
+    }
+    in_pool = bool(item.get('inPool'))
+    cherry = False
+    if in_pool:
+        if pattern == 'VCP收缩型':
+            cherry = quality in ('strict', 'low_vol_tight') and sm_days >= 6
+        elif pattern == '杯柄型':
+            cherry = sm_days >= 6
+        elif pattern in ('平台整理', '底部整理'):
+            cherry = not defects and interval_pass and sm_days >= 4
+        elif pattern == '旗形整理':
+            cherry = not defects and sm_days >= 6
+    reasons = []
+    if not cherry:
+        if not in_pool:
+            reasons.append('非原精选池')
+        if pattern == 'VCP收缩型' and quality not in ('strict', 'low_vol_tight'):
+            reasons.append('固定区间收缩不升精选' if fixed else 'VCP入口不属于strict/low_vol_tight')
+        if pattern in ('平台整理', '底部整理', '旗形整理') and defects:
+            reasons.append('形态存在瑕疵')
+        if interval_required and not interval_pass:
+            reasons.append(str(evidence.get('moneyflowReason') or '完整区间净流入未大于0或覆盖不完整'))
+        if pattern in ('VCP收缩型', '杯柄型', '平台整理', '底部整理', '旗形整理') and not smart_pass:
+            reasons.append(f'资金未确认（{sm_days}/10天，需≥{required_days}天）')
+        if pattern not in ('VCP收缩型', '杯柄型', '平台整理', '底部整理', '旗形整理'):
+            reasons.append('形态类型不在精选规则')
+    return {'patternQuality': quality, 'patternLabel': label,
+            'moneyConfirmation': money, 'cherry': cherry, 'reserveReasons': reasons}
+
+
 def build_funnel(data):
     """总览五步漏斗结论汇总（2026-09-27 用户正式指令：0窗口→1宽基→2板块→3个股→4排雷）。
 
@@ -3069,6 +3148,76 @@ def build_funnel(data):
                                          'subs': eci_bonus['subs'][:3]} if eci_bonus else None)})
     # 轮动过热一票降权：排序沉底（其余保持原名序），不否决（2026-09-29 用户口径）
     step2_rows.sort(key=lambda r: (1 if (r.get('rotation') or {}).get('overheat') else 0, r['sector']))
+    flow_date = str((data.get('sectorFlows') or {}).get('trade_date') or '')
+    core_sectors = {r['sector'] for r in step2_rows}
+    for row in step2_rows:
+        row.update({'tier': 'core', 'linkEligible': True, 'watchReasons': [], 'tradeDate': flow_date})
+
+    # 观察层是独立补漏，不反向进入rows/sel_sectors；只使用同一flow_date的中期资金和趋势证据。
+    axes = data.get('dualAxes') or {}
+    axes_date = str(axes.get('trade_date') or '')
+    axes_same_date = bool(flow_date and axes_date == flow_date)
+    trend_map = {r.get('sector'): r for r in (axes.get('trend') or {}).get('sectors') or []
+                 if r.get('sector')} if axes_same_date else {}
+    short_map = {r.get('sector'): r for r in (axes.get('short') or {}).get('sectors') or []
+                 if r.get('sector')} if axes_same_date else {}
+    watch_map = {}
+
+    def _watch_row(name):
+        sp = sp_map.get(name)
+        flow = flows.get(name) or {}
+        if name not in watch_map:
+            watch_map[name] = {
+                'sector': name, 'lifecycle': lc_map.get(name), 'tier': 'watch', 'linkEligible': False,
+                'tradeDate': flow_date, 'pattern': (sp or {}).get('pattern'),
+                'volRatio': (sp or {}).get('volRatio'), 'patternEvidence': (sp or {}).get('evidence'),
+                'watchReasons': [], 'leaders': [],
+                'evidence': {'sectorFlows': {'tradeDate': flow_date, 'net20': flow.get('net20'),
+                                             'net10': flow.get('net10')}},
+            }
+        return watch_map[name]
+
+    for dropped in dropped2:
+        row = _watch_row(dropped['sector'])
+        row['watchReasons'].append(f"原严格门掉落：{dropped['why']}")
+    for name in all_sectors:
+        if name in core_sectors:
+            continue
+        sp, flow = sp_map.get(name), flows.get(name) or {}
+        net20, net10 = flow.get('net20'), flow.get('net10')
+        positive_mid = ((isinstance(net20, (int, float)) and net20 > 0)
+                        or (isinstance(net10, (int, float)) and net10 > 0))
+        if sp and sp.get('qualified') and positive_mid:
+            row = _watch_row(name)
+            row['watchReasons'].append(f'形态qualified且中期资金为正（net20={net20}/net10={net10}）')
+    for name, trend in trend_map.items():
+        if name in core_sectors:
+            continue
+        row = _watch_row(name)
+        row['watchReasons'].append(f"dualAxes趋势轴去重补漏（{trend.get('source') or '趋势观察'}）")
+        row['evidence']['dualAxes'] = {'tradeDate': axes_date, 'source': trend.get('source'),
+                                       'fromActionable': bool(trend.get('fromActionable'))}
+        row['leaders'] = [{'name': l.get('name'), 'code': l.get('code'), 'pctChg': l.get('pctChg'),
+                           'mine': bool(l.get('code') and l['code'] in mine_codes)}
+                          for l in (trend.get('leaders') or [])[:2]]
+    observation_rows = list(watch_map.values())
+    for row in observation_rows:
+        name = row['sector']
+        if not row['leaders']:
+            bw, sc = bw_map.get(name), scan_map.get(name)
+            source = (bw or {}).get('leaders') or (sc or {}).get('stocks') or []
+            row['leaders'] = [{'name': l.get('name'), 'code': l.get('code'),
+                               'pctChg': l.get('pctChg'),
+                               'mine': bool(l.get('code') and l['code'] in mine_codes)} for l in source[:2]]
+        short = short_map.get(name)
+        rotation = rot_map.get(name) or {}
+        if short or rotation.get('overheat'):
+            row['shortRisk'] = {
+                'status': (short or {}).get('status'), 'netInflow5d': (short or {}).get('netInflow5d'),
+                'overheat': bool(rotation.get('overheat')),
+                'note': '短线轴/轮动仅作过热与节奏风险，不单独升级核心'}
+        row['reason'] = '；'.join(row['watchReasons'])
+    observation_rows.sort(key=lambda r: r['sector'])
     collapsed = {}
     for n, lc in lc_map.items():
         if lc not in ('积聚期', '启动期'):
@@ -3096,12 +3245,18 @@ def build_funnel(data):
         concl2 += ('；🔥轮动过热（已沉底降权，追高风险）：'
                    + '、'.join(f"{r['sector']}（10日上榜{r['rotation']['hits10']}次/连{r['rotation']['streak']}天）"
                                for r in step2_rows if (r.get('rotation') or {}).get('overheat')))
-    guide2 = '本步回答：主线板块是哪几个？' + concl2 + '。' + ('带着板块去第3步看个股形态（共振轨优先）' if step2_rows else '第3步共振轨为空，只能看⭐优中选优轨')
+    if observation_rows:
+        concl2 += f"；观察{len(observation_rows)}个（不进入核心共振）：" + '、'.join(
+            r['sector'] for r in observation_rows[:8]) + ('…' if len(observation_rows) > 8 else '')
+    guide2 = ('本步回答：主线板块是哪几个？' + concl2 + '。'
+              + ('带着核心板块去第3步看个股形态（共振轨优先）' if step2_rows else '第3步共振轨为空，只能看形态观察轨')
+              + '；observationRows只作补漏，linkEligible=false')
 
     # ── 第3步 个股形态：共振组 / 形态观察组；原track仅保留为观察子层 ──
     # 正常items及其排序不变；patternCandidates仅补回被每组10只展示上限截断的
     # 非共振候选。排雷股不进入正常、模糊或观察展示，仍在第4步单列。
-    sel_sectors = {r['sector'] for r in step2_rows}
+    sel_sectors = {r['sector'] for r in step2_rows if r.get('linkEligible')}
+    watch_sectors = {r['sector'] for r in observation_rows}
     mf_cache = _load_json_cache(MINE_MF_CACHE_PATH, {})
     mf_days = sorted(mf_cache)[-10:]
 
@@ -3124,10 +3279,11 @@ def build_funnel(data):
         bp = it.get('buyPoint') or {}
         reson = bool(it.get('sector') and it['sector'] in sel_sectors)
         sm_days = _smart_money_days(it['code'])
-        cherry = (bool(it.get('inPool'))
-                  and it.get('pattern') in ('VCP收缩型', '杯柄型')
-                  and sm_days >= 6)
+        decision = _funnel_pattern_decision(it, sm_days)
+        cherry = decision['cherry']
         track = 'reson' if reson else ('cherry' if cherry else 'reserve')
+        sector_link = _funnel_sector_link(it.get('sector'), sel_sectors, watch_sectors,
+                                          flows.get(it.get('sector')), flow_date, it.get('sectorFit'))
         # 截断池不得改变既有共振资格、数量或名单；重大排雷是全组硬排除。
         if it['code'] in mine_codes:
             dropped_by_mine.append({'code': it['code'], 'name': it['name'], 'track': track,
@@ -3137,19 +3293,14 @@ def build_funnel(data):
         if reson and it['code'] not in normal_codes:
             step3_excluded += 1
             continue
-        reserve_reasons = []
-        if track != 'reson':
-            if not reson:
-                reserve_reasons.append('板块未共振')
-            if sm_days < 6:
-                reserve_reasons.append(f'资金未确认（{sm_days}/10天）')
-            if not it.get('inPool'):
-                reserve_reasons.append('非原精选池')
+        reserve_reasons = [] if track == 'reson' else list(decision['reserveReasons'])
         display_group = 'resonance' if track == 'reson' else 'pattern_observation'
         observation_origin = 'standard' if it['code'] in normal_codes else 'cap_overflow'
         it.update({'track': track, 'displayGroup': display_group,
                    'smartMoneyPosDays': sm_days, 'reserveReasons': list(reserve_reasons),
-                   'observationOrigin': observation_origin})
+                   'observationOrigin': observation_origin,
+                   'patternQuality': decision['patternQuality'], 'patternLabel': decision['patternLabel'],
+                   'moneyConfirmation': decision['moneyConfirmation'], **sector_link})
         item_by_code[it['code']] = it
         step3_rows.append({'code': it['code'], 'name': it['name'], 'pattern': it.get('pattern'),
                            'stage': it.get('stage'), 'sector': it.get('sector'),
@@ -3171,6 +3322,9 @@ def build_funnel(data):
                            'track': track, 'displayGroup': display_group,
                            'observationOrigin': observation_origin, 'smartMoneyPosDays': sm_days,
                            'inPool': bool(it.get('inPool')), 'reson': reson,
+                           **sector_link,
+                           'patternQuality': decision['patternQuality'], 'patternLabel': decision['patternLabel'],
+                           'moneyConfirmation': decision['moneyConfirmation'],
                            'entryTier': it.get('entryTier') or 'qualified',
                            'defects': list(it.get('defects') or []),
                            'reserveReasons': reserve_reasons,
@@ -3221,19 +3375,25 @@ def build_funnel(data):
         'eligible': bool(r.get('eligible')), 'formalAdmission': bool(r.get('formalAdmission')),
         'patternReasons': list(r.get('patternReasons') or []),
         'patternEvidence': r.get('patternEvidence')}
-        for r in (data.get('vcpStocks') or {}).get('bottomShapeWatch') or []]
+        for r in (data.get('vcpStocks') or {}).get('bottomShapeWatch') or []
+        if (r.get('eligible') or r.get('qualificationStatus') in ('eligible', 'pending'))
+        and not (r.get('yearHighExcluded') or (r.get('patternEvidence') or {}).get('yearHighExcluded'))]
+    bottom_eligible = sum(r['qualificationStatus'] == 'eligible' or r['eligible'] for r in bottom_shape_rows)
+    bottom_pending = sum(r['qualificationStatus'] == 'pending' for r in bottom_shape_rows)
     lamp3 = ('🟢' if any(r['distPct'] is not None and r['distPct'] <= 3 for r in step3_rows)
              else '🟡' if step3_rows or bottom_shape_rows else '🔴')
     concl3 = ((f"形态合格{len(step3_rows)}只：🔗共振{n_reson} + 形态观察{n_cherry + n_reserve}"
                f"（⭐精选{n_cherry}·储备{n_reserve}）"
                if step3_rows else '今日无形态合格入选股')
-              + f"；底部价格结构观察{len(bottom_shape_rows)}只（不计正式入选）")
-    guide3 = ('共振组只含第2步入选板块的原正常名单；形态观察组包含原精选与储备，并补回被展示上限截断的非共振形态合格股。'
-              '观察只说明板块中性/未共振或3/10天等资金未确认，不放宽形态、资金证据、位置或信号硬门；track/reserveReasons/defects分别保留子层、观察原因与瑕疵；'
-              '重大排雷股不进入正常、模糊或观察组，仍在第4步单列。底部价格结构观察不计正式入选。')
+              + f"；底部资格合格{bottom_eligible}只/待核验{bottom_pending}只"
+                '（不额外计入形态入选，资格合格≠即时买点）')
+    guide3 = ('共振组只含原严格核心板块的原正常名单；观察板块与截断补回候选均不得新增reson。'
+              '非共振精选：strict/low_vol_tight VCP或杯柄需6/10天；无瑕疵平台/底部需完整区间净流入>0且4/10天；无瑕疵旗形需6/10天。'
+              'fixed_base仅标固定区间收缩，不升精选；板块中性/偏弱只影响sectorLink说明，不隐藏形态，也不作为重大排雷。'
+              '重大排雷股全组硬排除。bottomShapeRows只保留底部资格合格/待核验且未命中一年高位门者，详细bottomShapeWatch仍保留全部原始观察；资格合格不等于即时买点。')
 
-    # ── 第4步 排雷（范围=第2步龙头∪第3步入围及被排除者∪持仓观察股）──
-    scope = {l['code'] for r in step2_rows for l in r['leaders'] if l.get('code')} \
+    # ── 第4步 排雷（范围=第2步核心/观察龙头∪第3步入围及被排除者∪持仓观察股）──
+    scope = {l['code'] for r in step2_rows + observation_rows for l in r['leaders'] if l.get('code')} \
         | {r['code'] for r in step3_rows} | {r['code'] for r in dropped_by_mine} | set(STOCKS.keys())
     mw_items = [m for m in (data.get('mineWatch') or {}).get('items') or [] if m.get('code') in scope]
     lamp4 = '🔴' if mw_items else '🟢'
@@ -3249,7 +3409,7 @@ def build_funnel(data):
             f"个股：{len(step3_rows)}只成型 → 排雷：{len(mw_items)}只")
 
     data['funnel'] = {
-        'trade_date': (data.get('sectorFlows') or {}).get('trade_date') or '',
+        'trade_date': flow_date,
         'path': path, 'window': w,
         'lifecycleAll': lc_map, 'lifecycleL1': lc_l1,
         'sectorPattern': sp_map,
@@ -3265,6 +3425,7 @@ def build_funnel(data):
              'conclusion': concl1, 'guide': guide1, 'rows': step1_rows},
             {'n': 2, 'key': 'sector', 'title': '圈板块', 'lamp': lamp2,
              'conclusion': concl2, 'guide': guide2, 'rows': step2_rows,
+             'observationRows': observation_rows, 'allRows': step2_rows + observation_rows,
              'collapsed': collapsed, 'dropped': dropped2},
             {'n': 3, 'key': 'vcp', 'title': '个股形态', 'lamp': lamp3,
              'conclusion': concl3, 'guide': guide3, 'rows': step3_rows,
@@ -3277,12 +3438,12 @@ def build_funnel(data):
                  '（积聚=bottomWatch命中，启动=scan启动确认，主升=20日涨>10%且流入，高潮=高潮风险，'
                  '退潮=流出+一年分位≥70%）；第2步入选=积聚∪启动 且 板块自身形态达标'
                  '（VCP收缩/底部/指数放宽杯柄任一+10日/60日均额≤0.85，收盘口径近似，两条都要；'
-                 '被卡掉的积聚/启动板块在 dropped 字段如实列出）。'
-                 '→3个股形态分共振组与形态观察组：🔗共振=原items中第2步入选板块；⭐精选=原池内VCP/杯柄且近10缓存日主力净流入≥6天；'
-                 '精选与储备同属观察组，仅补回每组10只上限截断的非共振候选；track/reserveReasons/defects分别记录子层、观察原因与具体瑕疵。'
-                 '板块中性/未共振及3/10天资金未确认不隐藏形态合格股，重大排雷股从正常、模糊和观察展示统一排除。'
+                 '被卡掉的积聚/启动板块在 dropped 字段如实列出；rows仅原严格核心，observationRows独立收 dropped、形态合格且net20/net10有正证据、同日期dualAxes趋势补漏，均linkEligible=false，短线只作风险。'
+                 '→3个股形态分共振组与形态观察组：🔗共振=原items中第2步核心板块；fixed_base标固定区间收缩且不升精选，strict/low_vol_tight VCP或杯柄仍需近10缓存日主力净流入≥6天；'
+                 '无瑕疵平台/底部另须完整区间净流入>0且≥4天，无瑕疵旗形≥6天；track/reserveReasons/defects分别记录子层、观察原因与具体瑕疵。'
+                 '板块中性/偏弱只影响sectorLink说明，不隐藏形态；重大排雷股从正常、模糊和观察展示统一排除；bottomShapeRows仅底部资格合格/待核验且未命中一年高位门，资格合格不等于即时买点。'
                  '高股息防御按六宽基自身新鲜当周动态Wilder RSI6严格<20逐指数开门；每榜只取本指数成分正TTM股息率原始值降序前10，20整不触发，不做全市场混排或行业概念分组，也不叠加形态、位置、估值分位、缩量、均线、市值或资金流门。'
-                 '→4排雷（范围=第2步龙头∪第3步全部实际展示股∪持仓观察股，复用mineWatch缓存）。'
+                 '→4排雷（范围=第2步核心/观察龙头∪第3步入围及排雷排除股∪持仓观察股，复用mineWatch缓存）。'
                  '状态灯🟢可看/🟡谨慎/🔴停；窗口🔴时下级全部降级为观察但绝不隐藏。'),
     }
     print(f"  funnel: {path}")
@@ -7736,8 +7897,13 @@ def _linear_regression_change_pct(closes):
     return slope * (len(closes) - 1) / mean * 100
 
 
+def _platform_amplitude_limit(days):
+    """期限越长允许的振幅越宽，50日及以上沿用15%上限。"""
+    return min(PLATFORM_MAX_AMP, 0.075 + 0.0015 * days)
+
+
 def _platform_price_pattern(bars):
-    """ 统一15~120日平台：前置上升趋势、振幅≤15%、首末漂移与总体缩量门不变。 """
+    """ 15~120日平台：振幅门=min(15%,7.5%+0.15%×日数)，其他证据门不变。 """
     if len(bars) < PLATFORM_MAX_DAYS + 60 or bars[-1][3] <= 0:
         return None
     for n in range(PLATFORM_MAX_DAYS, PLATFORM_MIN_DAYS - 1, -1):
@@ -7750,7 +7916,8 @@ def _platform_price_pattern(bars):
             continue
         amp = (hi - lo) / lo
         drift = plat[-1][3] / plat[0][3] - 1
-        if amp > PLATFORM_MAX_AMP or abs(drift) > PLATFORM_MAX_DRIFT:
+        amp_limit = _platform_amplitude_limit(n)
+        if amp > amp_limit or abs(drift) > PLATFORM_MAX_DRIFT:
             continue
         trend_closes = [b[3] for b in prior[-40:]]
         slope = _linear_regression_change_pct(trend_closes)
@@ -7767,7 +7934,8 @@ def _platform_price_pattern(bars):
             continue
         dist = (hi / plat[-1][3] - 1) * 100
         return {'type': '平台整理', 'days': n,
-                'amplitude': round(amp * 100, 2), 'drift': round(drift * 100, 2),
+                'amplitude': round(amp * 100, 2), 'amplitudeLimitPct': round(amp_limit * 100, 2),
+                'drift': round(drift * 100, 2),
                 'volRatio': round(plat_vol / prior_vol, 4),
                 'trendSlopePct': round(slope, 4), 'ma20': round(ma20, 4),
                 'ma20Previous': round(ma20_previous, 4), 'ma60': round(ma60, 4),
@@ -7775,6 +7943,7 @@ def _platform_price_pattern(bars):
                 'pivot': round(hi, 2), 'distPct': round(dist, 1),
                 'invalidation': round(lo, 2),
                 'volConfirm': round(sum(b[4] for b in bars[-50:]) / min(50, len(bars)) * BREAKOUT_VOL_X, 1),
+                'note': f'{n}日平台振幅{round(amp * 100, 2)}%≤期限门{round(amp_limit * 100, 2)}%；前置趋势、漂移与总体缩量门不变',
                 'formed': True, 'structureOnly': True}
     return None
 
@@ -8027,7 +8196,14 @@ def _update_stock_valuation_cache(pro, trade_date, codes):
 
 
 # ══════════ Minervini 精修（2026-09-26 月底大改版①，用户拍板口径） ══════════
-MINERVINI_VCP_TOL = 1.10    # 收缩严格递减容差：每次收缩必须小于前一次（允许 ≤前次×1.10），且末次<首次
+MINERVINI_VCP_TOL = 1.10    # 平台/固定区间路径收缩容差（_platform_contraction_ok/practical_ok 专用；任务117 起不再用于摆动VCP成型）
+# 任务117（2026-11-25 用户拍板）：普通波段VCP每次收缩振幅与上一波动振幅的相对差异≤5%即视为有效，
+# 允许相等、不再要求每一次都严格小于前一次；仅用于 _vcp_level_strict 摆动路径，
+# 低量窄幅VCP独立识别通道与平台/固定区间路径均不使用本常量。
+VCP_SWING_ADJACENT_TOL = 1.05
+# 浮点边界保护：振幅经 (hi-lo)/hi*100 实算后恰为前次×1.05 时可能存在 1e-15 量级尾差，
+# 加 1e-9  epsilon 保证"恰+5%"边界按用户口径稳定通过（远小于任何真实数据可分辨幅度）。
+VCP_SWING_ADJACENT_EPS = 1e-9
 MINERVINI_MIN_CONTR = 3     # VCP 收缩次数下限
 CUP_DEPTH_MIN, CUP_DEPTH_MAX = 12.0, 33.0   # 杯深 %（任务E 2026-10-25 奥尼尔《笑傲股市》12~33%）
 CUP_MIN_TOTAL_DAYS = 40     # 杯+柄总时长 ≥40 交易日（奥尼尔杯身≥7周≈35交易日，取 40 沿用）
@@ -8415,6 +8591,7 @@ def _vcp_level_strict(bars, win, k, max_dd=None, max_contraction=None,
     成型还须总体段量收缩、近期量未同步重新放大、右侧无持续下滑/剧烈起伏，
     且距枢轴处于-5%~+4%。任务113移除一年位置排除；trend_bars可为周线结构显式提供原始日线。
     突破日的近期量只审查突破前基底，不读取后续行情。
+    任务117起收缩口径为相邻振幅相对差异≤5%（含相等），不再要求逐次严格递减。
     """
     trend_bars = bars if trend_bars is None else trend_bars
     bars = bars[-win:]
@@ -8442,11 +8619,16 @@ def _vcp_level_strict(bars, win, k, max_dd=None, max_contraction=None,
         return None
     if max_contraction is not None and any(d > max_contraction for d in depths):
         return None
-    marks = [True] + [depths[i] <= depths[i - 1] * MINERVINI_VCP_TOL
+    # 任务117（2026-11-25 用户拍板）：相邻振幅相对差异≤5%（含相等）即通过，
+    # 不再要求逐次严格递减，也不再附加"末次<首次"的总体递减要求。
+    marks = [True] + [depths[i] <= depths[i - 1] * VCP_SWING_ADJACENT_TOL + VCP_SWING_ADJACENT_EPS
                       for i in range(1, len(depths))]
-    dec_strict = bool(all(marks) and depths[-1] < depths[0])
+    dec_strict = bool(all(marks))
+    # dec_practical 仅作结构证据、永不独立成型，口径保持原样（10%容差+总体递减），不受任务117影响。
+    practical_marks = [depths[i] <= depths[i - 1] * MINERVINI_VCP_TOL
+                       for i in range(1, len(depths))]
     dec_practical = bool(depths[-1] < depths[0]
-                         and sum(not x for x in marks[1:]) <= VCP_PRACTICAL_MAX_EXPANSIONS
+                         and sum(not x for x in practical_marks) <= VCP_PRACTICAL_MAX_EXPANSIONS
                          and all(depths[i] <= depths[i - 1] * VCP_PRACTICAL_TOL
                                  for i in range(1, len(depths))))
     segment_vol_ok = bool(seg_vols[0] > 0 and seg_vols[-1] < seg_vols[0])
@@ -9811,8 +9993,12 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                         pattern_val_cache = _update_stock_valuation_cache(pro, eff, [code])
                     valuation_rows = (pattern_val_cache.get('rows') or {}).get(code) or {}
                 bottom = _apply_bottom_eligibility(bottom_structure, bars, flows, valuation_rows)
+                # 一年高位是平台/底部共同位置门；主分支和杯柄失败回退共用同一证据，不得绕门。
+                ext_high = ((hist_pct is not None and hist_pct > 85)
+                            or (dist_high250 > -7
+                                and hist_pct is not None and hist_pct > 60))
                 if bottom:
-                    # 独立观察层：资格被排除或待核验也可展示，但不进入正式items/formed计数。
+                    # 独立观察层仍保留全部价格结构；额外位置证据只供funnel收窄总览，不删除明细。
                     bottom_shape_watch.append({
                         'code': code, 'name': info.get(code, {}).get('name', code),
                         'sector': meta['sector'], 'star': meta['star'],
@@ -9822,6 +10008,7 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                         'qualificationLabel': bottom['qualificationLabel'],
                         'eligible': bottom['eligible'], 'displayEligible': bottom['displayEligible'],
                         'formalAdmission': bottom['formalAdmission'],
+                        'histPct': hist_pct, 'distHigh250': dist_high250, 'yearHighExcluded': bool(ext_high),
                         'patternReasons': bottom['patternReasons'],
                         'patternEvidence': bottom})
                 for evidence in (plat, bottom):
@@ -9832,10 +10019,6 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                             'moneyflowCoveragePct': evidence.get('moneyflowCoveragePct'),
                             'intervalNetInflow': evidence.get('intervalNetInflow'),
                             'valuationScorePct': evidence.get('valuationScorePct')})
-                # 一年高位是平台/底部共同位置门；主分支和杯柄失败回退共用同一证据，不得绕门。
-                ext_high = ((hist_pct is not None and hist_pct > 85)
-                            or (dist_high250 > -7
-                                and hist_pct is not None and hist_pct > 60))
                 if ext_high:
                     for evidence in (plat, bottom):
                         if evidence and evidence.get('displayEligible'):
@@ -9994,7 +10177,8 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                 elif pattern == '平台整理':
                     evidence_note = (f"{pattern}：前期40日斜率{main_lv.get('trendSlopePct')}%，"
                                      f"MA20 {main_lv.get('ma20')} > MA60 {main_lv.get('ma60')}；"
-                                     f"{main_lv.get('days')}日、振幅{main_lv.get('amplitude')}%（统一≤15%）、"
+                                     f"{main_lv.get('days')}日、振幅{main_lv.get('amplitude')}%"
+                                     f"（期限门≤{main_lv.get('amplitudeLimitPct')}%）、"
                                      f"总体量比{main_lv.get('volRatio')}；区间净流入"
                                      f"{main_lv.get('intervalNetInflow')}亿元，覆盖{main_lv.get('moneyflowCoveragePct')}%。")
                 elif pattern == '底部整理':
@@ -10116,7 +10300,7 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                     '平台型VCP属性（任务103）保留旧10~50日短平台作为VCP几何/量能属性证据，不直接产生平台整理或底部整理标签；属性首日/内部单日完整性门只作用于VCP属性，不得反向改写新平台或底部资格；'
                     '杯柄型（任务99双背景与柄质量分级）=杯身背景满足前置250日涨幅≥15%（uptrend）或60~120日震荡修复（range_repair：区间跨度≥15%+首末净漂移绝对值≤15%+中位穿越≥2次+杯沿相对区间上沿-15%~+10%）之一，仍须最近完成周BOLL99中轨附近/上方（周收≥中轨×0.97）+周MA150/200通用状态门+杯深12~33%+杯底3%区域至少3日排尖V+杯柄≥40日+双底第二坑最多低4%+柄10~20日振幅≤10%+柄底位于杯体50~80%+枢轴收复原杯沿≥92%+柄前右侧最高超原杯沿≤5%+柄均量<杯身且柄末量≤1.35+一年分位25~82+贴新高中高位拒；干净柄须净漂移绝对值≤5%+全程回归趋势绝对值≤6%+振幅≤8%+10日/全柄均量≤1.05+5日/10日均量≤1.10；干净杯只看全局杯底且展示距枢轴-5~+5；普通精扫在干净杯无候选后可用前后5日确认的局部摆动低点、35~50%柄位或8~10%振幅/温和漂移/多窗口量能瑕疵进入fuzzy，但不得换局部杯身绕过全局杯的杯深/U底/双底/杯身背景/右侧/缩量等独立硬门；持续滑梯（净漂移≤-4%+回归趋势≤-4%+下跌日≥60%+末端处柄区间下45%）硬拒绝；结构或柄质量fuzzy观察到12%时追加距离瑕疵，entryTier=fuzzy；任务86周线瑕疵与有效破位门不变；任务110统一历史高位资格门=几何formed后，以识别日前全部可得日线最高收盘为历史高点，最新收盘距其>-8%直接eligible/display=false且不作为fuzzy展示，恰好-8%及更深回撤通过；输出历史起止/样本数/高点日期与收盘/距离，达到1200根缓存上限明确非上市全史；VCP和底部平台不适用此门；'
                     '用户习惯·早期杯柄信号（任务92新鲜度+任务99干净柄硬门+任务101等待期失效门）=回看至少60交易日，先量价预筛再对候选日前1~3日记忆化运行完整杯柄；早期链只走干净全局杯、50~80%柄位与干净柄，不用局部/35~50%结构fuzzy或柄质量fuzzy重置首次信号；首个有效信号分早期（最高≥枢轴+收盘≥枢轴×0.99+量≥柄均量×1.4）与强确认（收盘≥枢轴+量≥柄均量×1.5）；初始失效位=柄低−A股最小价位0.01；柄锚点后、首个有效信号前任一收盘跌破初始失效位即永久放弃该锚点并继续检查其他锚点，不得收回后复活旧柄；信号后当前跌破同样剔除；首次有效信号后仅5个交易日内可入围，超过即旧信号；'
-                    '统一平台整理（任务112）=15~120交易日、固定区间振幅≤15%、首末漂移绝对值≤6%，不再区分长短档；平台前40日回归斜率>0且平台前MA20较前一20日上升并高于MA60，平台日均量严格低于前20日（允许律动但不接受整体放量），区间每日主力资金覆盖100%且累计净流入>0；平台与正式底部共同保留一年高位排除门，主分支与杯柄失败回退复用同一证据对象，任一资金、趋势或位置门失败均不正式展示；'
+                    '统一平台整理（期限联动试稿）=15~120交易日、振幅≤min(15%,7.5%+0.15%×日数)（15日9.75%、20日10.5%、50日及以上15%）、首末漂移绝对值≤6%；证据记录amplitudeLimitPct；平台前40日回归斜率>0且平台前MA20较前一20日上升并高于MA60，平台日均量严格低于前20日（允许律动但不接受整体放量），区间每日主力资金覆盖100%且累计净流入>0；平台与正式底部共同保留一年高位排除门，主分支与杯柄失败回退复用同一证据对象，任一资金、趋势或位置门失败均不正式展示；'
                     '底部形态观察与正式底部入选分层（任务112）：价格结构=12~104周、振幅≤45%、首末漂移绝对值≤15%、全窗回归变化绝对值≤20%，距全部可得历史收盘高点至少10%且最近4周不继续创新低；支持周线走平/多重底/底部抬升，结构优先走平、同级取更长窗，不以资金或估值倒选窗口；bottomShapeWatch只证明此层成立，资格失败不反向否认形态。正式入选另须区间资金100%覆盖且累计净流入>0，以及个股自身月末PE_TTM/PB各至少24个正有效样本、双指标有效取历史分位均值、单指标有效明确标注、分位≤40%；缺证据列资格待核验，负流入或估值超门列资格排除，均不得进入正式底部items/formed计数；'
                     '旗形整理=旗杆急涨≥15%后5~15日窄幅下飘/横盘旗面（振幅≤9%+旗面均量<旗杆均量+大比例缩量③）；'
                     '大比例缩量③=5段均量递减对≥60% 或 末段/区间均量≤0.85，允许末段≤1.35温和放量；'

@@ -24,12 +24,25 @@ type VcpDisplayItem = NonNullable<FundData['vcpStocks']>['items'][number] & {
   track?: 'reson' | 'cherry' | 'reserve';
   displayGroup?: 'resonance' | 'pattern_observation';
   reserveReasons?: string[];
+  patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'qualified' | 'fuzzy';
+  patternLabel?: string;
+  smartMoneyPosDays?: number;
+  moneyConfirmation?: {
+    confirmed: boolean; label: string; positiveDays: number; requiredDays: number;
+    intervalNetInflow?: number | null; intervalPass?: boolean | null;
+  };
+  sectorLinkTier?: 'core' | 'watch' | 'neutral' | 'weak';
+  sectorLinkLabel?: string;
+  sectorLinkReason?: string;
 };
 type VcpDisplayCollection = NonNullable<FundData['vcpStocks']> & {
   resonanceItems?: VcpDisplayItem[];
   observationItems?: VcpDisplayItem[];
 };
-type VcpTrackRow = Pick<VcpDisplayItem, 'code' | 'track' | 'reserveReasons'>;
+type VcpTrackRow = Pick<VcpDisplayItem,
+  'code' | 'track' | 'reserveReasons' | 'patternQuality' | 'patternLabel' |
+  'smartMoneyPosDays' | 'moneyConfirmation' | 'sectorLinkTier' | 'sectorLinkLabel' | 'sectorLinkReason'
+>;
 
 const TREND_ICONS: Record<string, typeof TrendingUp> = {
   '↑上升': TrendingUp,
@@ -134,9 +147,19 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
   const patternTrackByCode = new Map<string, VcpTrackRow>(patternStepRows.map((r) => [r.code, r]));
   const patternMineCodes = new Set<string>((data.mineWatch?.items || []).map((m) => m.code));
   const decoratePattern = (it: VcpDisplayItem): VcpDisplayItem => {
-    const track = it.track || patternTrackByCode.get(it.code)?.track || 'reserve';
-    return { ...it, track, displayGroup: track === 'reson' ? 'resonance' : 'pattern_observation',
-      reserveReasons: it.reserveReasons || patternTrackByCode.get(it.code)?.reserveReasons || [] };
+    const linked = patternTrackByCode.get(it.code);
+    const track = it.track || linked?.track || 'reserve';
+    return {
+      ...it, track, displayGroup: track === 'reson' ? 'resonance' : 'pattern_observation',
+      reserveReasons: it.reserveReasons || linked?.reserveReasons || [],
+      patternQuality: it.patternQuality || linked?.patternQuality,
+      patternLabel: it.patternLabel || linked?.patternLabel,
+      smartMoneyPosDays: it.smartMoneyPosDays ?? linked?.smartMoneyPosDays,
+      moneyConfirmation: it.moneyConfirmation || linked?.moneyConfirmation,
+      sectorLinkTier: it.sectorLinkTier || linked?.sectorLinkTier,
+      sectorLinkLabel: it.sectorLinkLabel || linked?.sectorLinkLabel,
+      sectorLinkReason: it.sectorLinkReason || linked?.sectorLinkReason,
+    };
   };
   const admittedPatterns = (items: VcpDisplayItem[]) => items.filter(formalPatternDisplayable)
     .filter((it) => !patternMineCodes.has(it.code));
@@ -232,12 +255,12 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
             {data.actionableSectors.items.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {data.actionableSectors.items.map((it) => (
-                  <Badge key={it.sector} className={`text-[11px] border-0 ${
+                  <Badge key={`${it.sector}-${it.subSector || 'main'}`} className={`text-[11px] border-0 ${
                     it.priority === 1 ? 'bg-red-500 text-white' :
                     it.priority === 2 ? 'bg-orange-400 text-white' :
                     it.priority === 3 ? 'bg-indigo-400 text-white' : 'bg-teal-400 text-white'
-                  }`} title={it.reasons.join('；')}>
-                    {it.priority === 1 && '✅'}{it.sector}
+                  }`} title={`${it.sector}${it.subSector ? `／${it.subSector}` : ''}：${it.reasons.join('；')}`}>
+                    {it.priority === 1 && '✅'}{it.subSector || it.sector}
                   </Badge>
                 ))}
               </div>
@@ -971,7 +994,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
             <div className="mb-2 flex items-center gap-2 flex-wrap text-[10px]" data-pattern-layer-summary>
               <Badge className="bg-violet-600 text-white border-0">共振组 {resonancePatternItems.length}</Badge>
               <Badge variant="outline" className="bg-slate-50 text-slate-600 border-slate-200">形态观察组 {observationPatternItems.length}</Badge>
-              <span className="text-slate-400">两组同步于总览第3步；观察仅分层，不放宽形态/资金证据硬门，排雷股全组排除。</span>
+              <span className="text-slate-400">两组同步于总览第3步；观察不放宽形态识别，资金按形态分级；板块中性/偏弱不隐藏形态，排雷股全组排除。</span>
             </div>
             {patternDisplayItems.length > 0 ? (
               <div className="overflow-x-auto">
@@ -982,7 +1005,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                       <th className="text-left font-medium">板块归属</th>
                       <th className="text-center font-medium" title="Minervini 趋势模板（Stage 2 资格审查）：现价>150/200日线、200日线上行≥1月、50>150>200日线、距52周低点≥+25%、距52周高点≤25%；VCP收缩型/杯柄型强制，底部整理=Stage 1 基底单独分层">趋势模板</th>
                       <th className="text-center font-medium">形态</th>
-                      <th className="text-left font-medium" title="Minervini 严格口径：每次收缩必须小于前一次（容差10%），不达标项标红；末次收缩均量<首次">日线收缩序列</th>
+                      <th className="text-left font-medium" title="Minervini 摆动口径：每次收缩振幅与前次相对差异≤5%（允许相等，不再要求逐次严格缩小），不达标项标红；末次收缩均量<首次">日线收缩序列</th>
                       <th className="text-left font-medium">周线收缩序列</th>
                       <th className="text-right font-medium">枢轴价</th>
                       <th className="text-right font-medium">现价距枢轴</th>
@@ -994,10 +1017,11 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                   <tbody>
                     {patternDisplayItems.map((it: any, idx: number) => {
                       const grpOf = (x: any) => {
-                        const layer = x.displayGroup === 'resonance' ? '🔗 共振组' : `◇ 形态观察组 · track=${x.track}`;
+                        const layer = x.displayGroup === 'resonance' ? '🔗 共振组' : x.track === 'cherry' ? '⭐ 精选子层' : '◇ 储备子层';
+                        const label = x.patternLabel || (x.vcpEntryId === 'low_vol_tight' ? 'VCP·低量窄幅' : x.pattern);
                         const pattern = x.defects?.length
-                          ? `⚠ 模糊入围（有瑕疵） · ${x.pattern === '杯柄型' ? '杯柄' : x.pattern} · 独立沉底`
-                          : `${(x.mfDays ?? 0) >= 6 ? '✅ 资金确认 · ' : ''}${x.pattern === 'VCP收缩型' ? 'VCP 收缩' : x.pattern === '杯柄型' ? (x.cupHandle?.breakout ? '🚀 杯柄突破初期' : '杯柄') : x.pattern === '旗形整理' ? '旗形整理' : x.pattern === '底部整理' ? '底部整理 · 最少12周（12~104周）+资金估值双门' : x.pattern === '长平台整理' ? '平台整理（旧快照）' : '统一平台 · 15~120日 · 振幅≤15%'}`;
+                          ? `⚠ 模糊入围 · ${label} · 独立沉底`
+                          : `${x.moneyConfirmation?.confirmed ? '✅ 资金确认 · ' : ''}${label}${x.pattern === '底部整理' ? ' · 最少12周+资金估值双门' : x.pattern === '平台整理' ? ' · 期限振幅门' : ''}`;
                         return `${layer} · ${pattern}`;
                       };
                       const grp = grpOf(it);
@@ -1034,7 +1058,13 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                             {it.name}
                             <span className="text-[9px] text-slate-400 ml-1">{it.code}</span>
                           </td>
-                          <td className="text-slate-500">{it.sector}</td>
+                          <td className="text-slate-500">
+                            <span title={it.sectorLinkReason}>{it.sector}</span>
+                            {it.sectorLinkLabel && <span className={`block text-[9px] ${it.sectorLinkTier === 'core' ? 'text-violet-600' : it.sectorLinkTier === 'watch' ? 'text-sky-600' : it.sectorLinkTier === 'weak' ? 'text-amber-600' : 'text-slate-400'}`}>{it.sectorLinkLabel}</span>}
+                            <span className={`block text-[9px] ${it.moneyConfirmation?.confirmed ? 'font-semibold text-emerald-600' : 'text-slate-400'}`} title={it.moneyConfirmation?.label}>
+                              {it.moneyConfirmation?.confirmed ? '资金已确认' : '资金待确认'}·{it.smartMoneyPosDays ?? it.mfDays ?? 0}/10天
+                            </span>
+                          </td>
                           <td className="text-center">
                             {it.trendTemplate ? (
                               <span
@@ -1064,7 +1094,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                     : isFlag
                                     ? `旗面${it.flag.days}天·振幅${it.flag.amplitude}%·旗杆+${it.flag.polePct}%·量比${it.flag.volRatio}·一年分位${it.histPct ?? '—'}%`
                                     : patternEvidenceText(it.patternEvidence)}
-                                >{isDefect ? `模糊·${it.pattern}` : isLowVolTight ? 'VCP·低量窄幅' : it.cupHandle?.breakout ? ((it.cupHandle.breakoutAge ?? 0) <= 3 ? '🚀 杯柄突破初期' : '杯柄首次信号后观察') : it.pattern}</span>
+                                >{isDefect ? `模糊·${it.patternLabel || it.pattern}` : isLowVolTight ? 'VCP·低量窄幅' : it.cupHandle?.breakout ? ((it.cupHandle.breakoutAge ?? 0) <= 3 ? '🚀 杯柄突破初期' : '杯柄首次信号后观察') : it.patternLabel || it.pattern}</span>
                                 {isDefect && (
                                   <p className="text-[9px] font-semibold text-amber-700 bg-amber-100/70 rounded px-1 py-0.5 mt-1">
                                     瑕疵：{it.defects.join('、')}
@@ -1131,7 +1161,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                           </td>
                           <td className="font-mono text-[11px]">
                             {it.daily ? (
-                              <span title={`递减${it.daily.decreasing ? '✅（严格容差10%）' : '❌（标红项未达标）'}·量能${it.daily.volTrend ?? ''}`}>
+                              <span title={`收缩${it.daily.decreasing ? '✅（相邻相对差异≤5%）' : '❌（标红项未达标）'}·量能${it.daily.volTrend ?? ''}`}>
                                 {(it.daily.contractions || []).map((c: number, i: number) => (
                                   <span key={i}>
                                     {i > 0 && <span className="text-slate-300">→</span>}

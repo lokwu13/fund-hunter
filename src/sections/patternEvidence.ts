@@ -182,7 +182,7 @@ export function formalPatternDisplayable(item: {
   dailyTrendPass?: boolean | null;
   vcpGestation?: VcpGestationEvidence | null;
   gestationPass?: boolean | null;
-  vcpEntryId?: 'low_vol_tight' | null;
+  vcpEntryId?: 'low_vol_tight' | 'fixed_base' | null;
   vcpStructure?: VcpLowVolTightEvidence | null;
 }) {
   if (item.pattern === 'VCP收缩型') {

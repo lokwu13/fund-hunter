@@ -327,9 +327,10 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                         </div>
                       )}
 
-                      {/* 第2步：板块生命周期分级（默认只展开积聚期+启动期） */}
+                      {/* 第2步：核心沿用原严格口径；观察层仅补漏，默认折叠且不取得共振资格。 */}
                       {st.key === 'sector' && (
                         <div className="space-y-1">
+                          <p className="px-2 text-[10px] font-semibold text-orange-700">核心板块 {(st.rows || []).length}（原资格、排序与第3步共振联动不变）</p>
                           {(st.rows || []).map((r) => (
                             <div key={r.sector} className="rounded-lg px-2 py-1 hover:bg-orange-50/60">
                               <div className="flex items-center gap-2 flex-wrap">
@@ -401,7 +402,34 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                             </div>
                           ))}
                           {(!st.rows || st.rows.length === 0) && (
-                            <p className="text-xs text-slate-400 px-2">今日无入选（资金流入且板块形态双达标的板块为空）</p>
+                            <p className="text-xs text-slate-400 px-2">今日无核心入选（资金流入且板块形态双达标的板块为空）</p>
+                          )}
+                          {(st.observationRows || []).length > 0 && (
+                            <details className="mx-1 mt-2 rounded-lg border border-sky-200 bg-sky-50/40 px-2 py-1.5" onClick={(e) => e.stopPropagation()}>
+                              <summary className="cursor-pointer text-[10px] font-semibold text-sky-800">
+                                观察板块 {(st.observationRows || []).length}（中期资金／趋势补漏；不升级核心、不产生共振）
+                              </summary>
+                              <p className="mt-1 text-[9px] text-slate-500">用于发现核心门之外的板块与个股联动；短线热度只提示节奏风险。</p>
+                              <div className="mt-1 max-h-80 space-y-1 overflow-y-auto pr-1">
+                                {(st.observationRows || []).map((r: any) => (
+                                  <div key={`watch-${r.sector}`} className="rounded border border-sky-100 bg-white/75 px-2 py-1.5">
+                                    <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
+                                      <button
+                                        type="button"
+                                        className="text-xs font-semibold text-sky-700 underline decoration-dotted underline-offset-2"
+                                        onClick={() => onNavigate?.('tools', r.lifecycle === '积聚期' ? 'bottom-watch' : 'sector-scan', r.sector)}
+                                      >{r.sector}</button>
+                                      <Badge variant="outline" className="text-[9px] h-4 px-1 border-sky-200 text-sky-700">观察联动</Badge>
+                                      {r.lifecycle && r.lifecycle !== '半路' && <Badge className="text-[9px] h-4 px-1 border-0 bg-slate-400 text-white">{r.lifecycle}</Badge>}
+                                      {r.pattern && <Badge className="text-[9px] h-4 px-1 border-0 bg-indigo-400 text-white" title={r.patternEvidence}>{r.pattern}·缩量{(r.volRatio ?? 0).toFixed(2)}</Badge>}
+                                      {r.shortRisk && <Badge className="text-[9px] h-4 px-1 border-0 bg-amber-500 text-white" title={r.shortRisk.note}>短线/过热仅提示</Badge>}
+                                      <span className="text-[10px] text-slate-500">双龙头：{(r.leaders || []).length > 0 ? r.leaders.map((l: any) => `${l.mine ? '⛔' : ''}${l.name}`).join('、') : '暂无'}</span>
+                                    </div>
+                                    <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">{r.reason}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
                           )}
                           {(st.dropped || []).length > 0 && (
                             <p className="text-[10px] text-amber-600 px-2">
@@ -478,12 +506,16 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                 ? `${vcpLowVolTightText(r.vcpStructure)}\n${vcpDailyTrendText(r.vcpDailyTrend)}\n${vcpGestationText(r.vcpGestation)}`
                                 : r.pattern === 'VCP收缩型' ? vcpDailyTrendText(r.vcpDailyTrend)
                                 : r.patternEvidence ? patternEvidenceText(r.patternEvidence) : undefined}>
-                                {r.vcpEntryId === 'low_vol_tight' ? 'VCP·低量窄幅' : r.pattern}
+                                {r.patternLabel || (r.vcpEntryId === 'low_vol_tight' ? 'VCP·低量窄幅' : r.pattern)}
                               </Badge>
                               <span className="text-[11px] text-slate-600">枢轴{r.pivot ?? '—'}</span>
                               <span className="text-[11px] text-slate-600">距枢轴{r.distPct ?? '—'}%</span>
-                              <span className="text-[10px] text-slate-500">资金{r.smartMoneyPosDays ?? 0}/10天</span>
-                              <span className="text-[10px] text-slate-500">{r.sectorFit || r.sector || '板块—'}</span>
+                              <span className={`text-[10px] ${r.moneyConfirmation?.confirmed ? 'font-semibold text-emerald-700' : 'text-slate-500'}`} title={r.moneyConfirmation?.label}>
+                                {r.moneyConfirmation?.confirmed ? '资金已确认' : '资金待确认'}·{r.smartMoneyPosDays ?? 0}/10天
+                              </span>
+                              <Badge variant="outline" className={`text-[9px] h-4 px-1 ${r.sectorLinkTier === 'core' ? 'border-violet-200 text-violet-700' : r.sectorLinkTier === 'watch' ? 'border-sky-200 text-sky-700' : r.sectorLinkTier === 'weak' ? 'border-amber-200 text-amber-700' : 'border-slate-200 text-slate-500'}`} title={r.sectorLinkReason}>
+                                {r.sectorLinkLabel || '板块联动'}·{r.sector || '—'}
+                              </Badge>
                               {r.entryTier === 'fuzzy' && <Badge className="text-[9px] h-4 px-1 border-0 bg-amber-500 text-white">瑕疵沉底</Badge>}
                             </div>
                             {r.patternEvidence && (
@@ -521,8 +553,8 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                               <p className="text-[10px] font-semibold text-violet-700 px-2">共振组 {reson.length}（原资格、排序与高亮不变）</p>
                               {reson.length > 0 ? reson.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}
                               <details open className="rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1.5">
-                                <summary className="cursor-pointer text-[10px] font-semibold text-slate-600">形态观察组 {observation.length}（板块/资金未共振，形态硬门不放宽）</summary>
-                                <p className="mt-1 text-[9px] text-slate-500">精选与储备均为观察子层；重大排雷股不在本组。观察原因与defects分别展示。</p>
+                                <summary className="cursor-pointer text-[10px] font-semibold text-slate-600">形态观察组 {observation.length}（板块未共振也可展示；形态识别不放宽，资金按形态分级）</summary>
+                                <p className="mt-1 text-[9px] text-slate-500">精选与储备均为观察子层；重大排雷股不在本组。观察原因与形态瑕疵分别展示。</p>
                                 <p className="text-[10px] font-semibold text-amber-700 px-2 pt-1 border-t border-slate-100">精选子层 {cherry.length}</p>
                                 {cherry.length > 0 ? cherry.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}
                                 <p className="text-[10px] font-semibold text-slate-600 px-2 pt-1 border-t border-slate-100">储备子层 {reserve.length}</p>
@@ -534,7 +566,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                 <summary className="cursor-pointer text-[10px] font-bold text-teal-800">
                                   底部价格结构观察 {(st.bottomShapeRows || []).length} 只（不计正式入选）
                                 </summary>
-                                <p className="mt-1 text-[9px] text-teal-800">这里只验证通用周线价格结构（最少12周）；正式底部仍须区间净流入&gt;0且自身估值历史分位≤40%。资格排除不表示形态不成立。</p>
+                                <p className="mt-1 text-[9px] text-teal-800">仅列底部资格合格／待核验且未命中一年高位门者；正式底部仍须区间净流入&gt;0且自身估值历史分位≤40%。资格合格不等于即时买点，完整排除记录留在工具栏。</p>
                                 <div className="mt-1 space-y-1.5">
                                   {(st.bottomShapeRows || []).map((w: any) => (
                                     <div key={w.code} className="rounded border border-teal-200 bg-white/80 px-2 py-1.5">
