@@ -44,29 +44,17 @@ INDICES = {
     '399006.SZ': {'key': 'cyIndex', 'name': '创业板指'},
 }
 
-# Stocks: 用户自己的持仓(hold) + 观察股(watch)，其它股票不再跟踪
-# watchPrice 字段保留以兼容旧数据/引用（前端当前未使用，统一填 0）
-STOCKS = {
-    # ── 持股（个股账户）──
-    '600276.SH': {'name': '恒瑞医药', 'industry': '化学制药', 'group': 'hold', 'watchPrice': 0},
-    '688016.SH': {'name': '心脉医疗', 'industry': '医疗保健', 'group': 'hold', 'watchPrice': 0},
+# 我的个股：仅南微、心脉、中免、上海机场固定保留；其余全部随当日第3步
+# 形态名单（已在漏斗构建时排除第4步重大排雷股）动态进入/退出。
+# 恒瑞不再固定，但其原“持股”属性在动态入围时保留；其他动态股默认观察。
+FIXED_STOCKS = {
     '688029.SH': {'name': '南微医学', 'industry': '医疗保健', 'group': 'hold', 'watchPrice': 0},
-    '600009.SH': {'name': '上海机场', 'industry': '机场',     'group': 'hold', 'watchPrice': 0},
-    # ── 观察股 ──
-    '600309.SH': {'name': '万华化学', 'industry': '化工原料', 'group': 'watch', 'watchPrice': 0},
-    '600406.SH': {'name': '国电南瑞', 'industry': '电气设备', 'group': 'watch', 'watchPrice': 0},
-    '002216.SZ': {'name': '三全食品', 'industry': '食品',     'group': 'watch', 'watchPrice': 0},
-    '000895.SZ': {'name': '双汇发展', 'industry': '食品',     'group': 'watch', 'watchPrice': 0},
-    '600298.SH': {'name': '安琪酵母', 'industry': '食品',     'group': 'watch', 'watchPrice': 0},
-    '002568.SZ': {'name': '百润股份', 'industry': '红黄酒',   'group': 'watch', 'watchPrice': 0},
+    '688016.SH': {'name': '心脉医疗', 'industry': '医疗保健', 'group': 'hold', 'watchPrice': 0},
     '601888.SH': {'name': '中国中免', 'industry': '旅游服务', 'group': 'watch', 'watchPrice': 0},
-    '603259.SH': {'name': '药明康德', 'industry': '化学制药', 'group': 'watch', 'watchPrice': 0},
-    '300760.SZ': {'name': '迈瑞医疗', 'industry': '医疗保健', 'group': 'watch', 'watchPrice': 0},
-    '688271.SH': {'name': '联影医疗', 'industry': '医疗保健', 'group': 'watch', 'watchPrice': 0},
-    '600521.SH': {'name': '华海药业', 'industry': '化学制药', 'group': 'watch', 'watchPrice': 0},
-    '000708.SZ': {'name': '中信特钢', 'industry': '特种钢',   'group': 'watch', 'watchPrice': 0},
-    '600031.SH': {'name': '三一重工', 'industry': '工程机械', 'group': 'watch', 'watchPrice': 0},
+    '600009.SH': {'name': '上海机场', 'industry': '机场',     'group': 'hold', 'watchPrice': 0},
 }
+DYNAMIC_HOLD_CODES = {'600276.SH'}  # 恒瑞医药：仅在当日通过第3步且未排雷时出现
+STOCKS = {code: dict(info) for code, info in FIXED_STOCKS.items()}
 
 # 用户 ETF 账户（行情走 fund_daily，与 nationalETF 的 daily 不同）
 MY_ETFS = {
@@ -163,7 +151,8 @@ def fetch_stocks_batch(pro, trade_date):
                     'pctChg': round(float(row['pct_chg']), 2),
                     'vol': round(float(row['vol']) / 10000, 2),
                     'watchPrice': info['watchPrice'],
-                    'auto': info.get('auto'),   # 第三步自动收录标记（2026-09-30，非自动收录为 None）
+                    'membership': 'fixed' if tc in FIXED_STOCKS else 'funnel',
+                    'auto': info.get('auto'),   # 动态股历史累计；不代表常驻资格
                 })
     except Exception as e:
         print(f"  Warning: Failed to fetch stocks: {e}")
@@ -252,8 +241,11 @@ def _xq_symbol(ts_code):
     return f"{exch}{num}"
 
 
-def fetch_anns_xueqiu(trade_date):
-    """雪球公告（首选）。返回 {ts_code: [item, ...]}；整体失败返回 None。"""
+def fetch_anns_xueqiu(trade_date, codes=None):
+    """雪球公告（首选）。codes 可限制为新入围股；整体失败返回 None。"""
+    selected = list(codes) if codes is not None else list(STOCKS)
+    if not selected:
+        return {}
     try:
         import requests
         session = requests.Session()
@@ -262,7 +254,7 @@ def fetch_anns_xueqiu(trade_date):
         session.get('https://xueqiu.com/hq', timeout=15)
         result = {}
         probe_ok = False
-        for tc in STOCKS:
+        for tc in selected:
             try:
                 time.sleep(API_DELAY)
                 url = (f"https://stock.xueqiu.com/v5/stock/f10/cn/announcement.json"
@@ -296,8 +288,11 @@ def fetch_anns_xueqiu(trade_date):
         return None
 
 
-def fetch_anns_cninfo(pro, trade_date):
-    """巨潮资讯公告（兜底）。返回 {ts_code: [item, ...]}，单只失败即为空列表。"""
+def fetch_anns_cninfo(pro, trade_date, codes=None):
+    """巨潮资讯公告（兜底）。codes 可限制为新入围股，单只失败返回空列表。"""
+    selected = list(codes) if codes is not None else list(STOCKS)
+    if not selected:
+        return {}
     try:
         import requests
     except Exception:
@@ -312,7 +307,7 @@ def fetch_anns_cninfo(pro, trade_date):
     start = (datetime.strptime(trade_date, '%Y%m%d') - timedelta(days=7)).strftime('%Y-%m-%d')
     end = f"{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:]}"
     result = {}
-    for tc, info in STOCKS.items():
+    for tc in selected:
         items = []
         code = tc.split('.')[0]
         column = 'sse' if tc.endswith('.SH') else 'szse'
@@ -360,26 +355,26 @@ def fetch_anns_cninfo(pro, trade_date):
     return result
 
 
-def fetch_announcements(pro, trade_date):
-    """近 3 个交易日公告：雪球为主，巨潮兜底，都失败则空（脚本不崩）。"""
-    anns = fetch_anns_xueqiu(trade_date)
+def fetch_announcements(pro, trade_date, codes=None):
+    """公告：雪球为主、巨潮兜底；可只补抓指定的新入围股。"""
+    if codes is not None and not codes:
+        return {}
+    anns = fetch_anns_xueqiu(trade_date, codes)
     if anns is not None:
         print("  Announcements source: Xueqiu")
         return anns
-    anns = fetch_anns_cninfo(pro, trade_date)
+    anns = fetch_anns_cninfo(pro, trade_date, codes)
     print("  Announcements source: cninfo (fallback)")
     return anns
 
 
-def build_holdings_news(anns_map, trade_date):
-    """为 14 只股票各生成一个 holdingsNews 条目（每次运行全量覆盖，不保留旧手工数据）。
-
-    行业信息不进 items，由前端在条目头部直接展示 industry 字段。
-    公告为空则 items 为空数组。anns_map: {ts_code: [item, ...]}
-    """
+def build_holdings_news(anns_map, trade_date, codes=None):
+    """按当前名单生成公告条目；未实际抓到的股票标 pending，不冒充“无公告”。"""
     entries = []
+    selected = list(codes) if codes is not None else list(STOCKS)
     cutoff = (datetime.strptime(trade_date, '%Y%m%d') - timedelta(days=5)).strftime('%Y-%m-%d')
-    for tc, info in STOCKS.items():
+    for tc in selected:
+        info = STOCKS[tc]
         items = [it for it in (anns_map.get(tc) or []) if it.get('date', '') >= cutoff]
         items.sort(key=lambda x: x['date'], reverse=True)
         entries.append({
@@ -387,6 +382,8 @@ def build_holdings_news(anns_map, trade_date):
             'stockName': info['name'],
             'group': info['group'],
             'industry': info['industry'],
+            'membership': 'fixed' if tc in FIXED_STOCKS else 'funnel',
+            'itemsStatus': 'ready' if tc in anns_map else 'pending',
             'items': items,
         })
     return entries
@@ -2793,13 +2790,11 @@ def build_sector_crowding(data):
         print(f"  Warning: build_sector_crowding failed (keep old): {e}")
 
 
-# ── 第三步入选历史 + 自动收录观察股（2026-09-30 用户正式指令）──
-# "如果个股曾经入选第三步相对长一段时间，记录出来作为备选观察形态。入选超过5个交易日就放入我的观察股，后续都这样处理。"
-# 每日记录第3步（共振轨+优中选优轨）入选名单入 step3_history.json（随 workflow 提交回写延续）；
-# 累计入选≥STEP3_AUTO_WATCH_DAYS 个交易日的个股自动并入 STOCKS（cache 驱动、group=watch、打 auto 标记）；
-# 一旦收录常驻（用户自行决定剔除），掉出第三步后前端灰态提示。09-30 一次性回填自 git 历史（第三步 09-27 才有）。
+# ── 我的个股：四只固定 + 当日漏斗动态（2026-12-06 用户正式指令）──
+# 第3步 rows 已在 build_funnel 中排除第4步重大排雷股；这里直接消费该最终名单。
+# 历史累计天数只用于复盘展示，不再因累计满5日获得常驻席位，也不新增窗口/宽基硬否决。
 STEP3_HISTORY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cache', 'step3_history.json')
-STEP3_AUTO_WATCH_DAYS = 5     # 累计入选≥5个交易日 → 自动收录观察股（可调）
+STEP3_AUTO_WATCH_DAYS = 5     # 已废止的旧常驻阈值；常量仅为兼容历史回归与数据字段
 STEP3_HISTORY_KEEP = 120      # 日名单滚动保留天数
 
 
@@ -2812,31 +2807,212 @@ def _step3_day_counts(hist):
     return cnt
 
 
-def apply_step3_auto_watch():
-    """累计入选≥5日的个股自动并入 STOCKS 观察股（动态 cache 驱动，STOCKS dict 单点配置不变）。
+def _funnel_step3_rows(data):
+    """当日第3步最终名单，按漏斗原顺序去重；无名单即无动态股。"""
+    steps = (data.get('funnel') or {}).get('steps') or []
+    step = next((s for s in steps if s.get('key') == 'vcp'), None)
+    rows, seen = [], set()
+    for row in (step or {}).get('rows') or []:
+        code = row.get('code')
+        if code and code not in seen:
+            seen.add(code)
+            rows.append(row)
+    return rows
 
-    在 main 取数前调用，使新收录股当晚即获得行情/公告/排雷/RS 等全部下游处理。
-    已在 STOCKS 的（用户手动持仓/观察）不改 group、不打标。返回新收录名单。"""
+
+def _stock_universe_infos(data):
+    """固定四只 + data 当前第3步名单 → 有序个股元数据。"""
+    infos = {code: dict(info) for code, info in FIXED_STOCKS.items()}
     hist = _load_json_cache(STEP3_HISTORY_PATH, {})
-    cnt = _step3_day_counts(hist)
     meta = hist.get('stocks') or {}
-    added = []
-    for c, n in cnt.items():
-        if n >= STEP3_AUTO_WATCH_DAYS and c not in STOCKS:
-            m = meta.get(c) or {}
-            first = str(m.get('first') or '')
-            STOCKS[c] = {'name': m.get('name') or c, 'industry': m.get('sector') or '',
-                         'group': 'watch', 'watchPrice': 0,
-                         'auto': {'source': 'step3', 'days': n,
-                                  'since': f'{first[4:6]}-{first[6:]}' if len(first) == 8 else first}}
-            added.append((c, STOCKS[c]['name'], n))
-    if added:
-        print('  step3AutoWatch 新收录: ' + '、'.join(f'{n}({c}·{d}日)' for c, n, d in added))
-    return added
+    old_stocks = {s.get('code'): s for s in data.get('stocks') or []}
+    for row in _funnel_step3_rows(data):
+        code = row['code']
+        if code in infos:
+            continue
+        old = old_stocks.get(code) or {}
+        saved = meta.get(code) or {}
+        first = str(saved.get('first') or '')
+        since = f'{first[:4]}-{first[4:6]}-{first[6:]}' if len(first) == 8 else first
+        days = max(int(saved.get('days') or 0), int(row.get('selDays') or 0))
+        infos[code] = {
+            'name': row.get('name') or old.get('name') or saved.get('name') or code,
+            'industry': old.get('industry') or row.get('sector') or saved.get('sector') or '',
+            'group': 'hold' if code in DYNAMIC_HOLD_CODES else 'watch',
+            'watchPrice': 0,
+            'auto': {'source': 'step3', 'days': days, 'since': since},
+        }
+    return infos
+
+
+def apply_funnel_dynamic_universe(data):
+    """ nightly 取数前：固定四只 + 上一期第3步名单，保证连续股当晚继续全链跟踪。"""
+    infos = _stock_universe_infos(data)
+    STOCKS.clear()
+    STOCKS.update(infos)
+    dynamic = [code for code in infos if code not in FIXED_STOCKS]
+    print(f'  我的个股取数池: 固定{len(FIXED_STOCKS)} + 上期漏斗动态{len(dynamic)}')
+    return dynamic
+
+
+def _cached_stock_quote(stock_daily, code, trade_date):
+    """只取与漏斗数据日完全一致的真实收盘；旧日期/未来日期均不用于补卡。"""
+    rows = sorted((r for r in stock_daily.get(code) or []
+                   if len(r) >= 5 and str(r[0]) <= trade_date), key=lambda r: str(r[0]))
+    if not rows or str(rows[-1][0]) != trade_date:
+        return None
+    last = rows[-1]
+    prev_close = float(rows[-2][1]) if len(rows) >= 2 and float(rows[-2][1]) > 0 else None
+    close = float(last[1])
+    date = str(last[0])
+    return {
+        'close': round(close, 2),
+        'pctChg': round((close / prev_close - 1) * 100, 2) if prev_close else None,
+        'vol': round(float(last[4]) / 10000, 2),
+        'quoteDate': f'{date[:4]}-{date[4:6]}-{date[6:]}' if len(date) == 8 else date,
+    }
+
+
+def sync_funnel_stock_membership(pro, trade_date, data, allow_network=True):
+    """漏斗生成后同步最终名单及所有“我的个股”下游展示块。
+
+    固定股始终保留；动态股只来自当日第3步且已被第4步排雷过滤。新入围股优先复用
+    vcp_cache 当日真实行情，缓存缺失时可批量补取；公告只对新入围股补抓，离线回放标 pending。
+    返回并写入 stockMembership 审计块，退出股不得残留在行情/公告/融资/强弱列表。
+    """
+    infos = _stock_universe_infos(data)
+    target_codes = list(infos)
+    target = set(target_codes)
+    dynamic_codes = [code for code in target_codes if code not in FIXED_STOCKS]
+    old_stocks = {s.get('code'): s for s in data.get('stocks') or []}
+    old_news = {n.get('stockCode'): n for n in data.get('holdingsNews') or []}
+    entered = [code for code in dynamic_codes if code not in old_stocks]
+    exited = [code for code in old_stocks if code not in target]
+    STOCKS.clear()
+    STOCKS.update(infos)
+    # 以漏斗实际数据日为准；早间运行时 trade_date 可能晚于最新完整行情日。
+    quote_date = str((data.get('funnel') or {}).get('trade_date') or '').replace('-', '') or trade_date
+
+    # 保留本期已抓行情；只给目标中尚无行情的成员补真实收盘。
+    quotes = {}
+    for code in target_codes:
+        if code not in old_stocks:
+            continue
+        item = dict(old_stocks[code])
+        info = infos[code]
+        item.update({'code': code, 'name': info['name'], 'industry': info['industry'],
+                     'group': info['group'], 'watchPrice': 0,
+                     'membership': 'fixed' if code in FIXED_STOCKS else 'funnel',
+                     'auto': info.get('auto')})
+        quotes[code] = item
+
+    missing_quotes = [code for code in target_codes if code not in quotes]
+    cache = _load_json_cache(SECTOR_CROWDING_CACHE_PATH, {})
+    stock_daily = cache.get('stock_daily') or {}
+    quote_backfilled = []
+    for code in list(missing_quotes):
+        quote = _cached_stock_quote(stock_daily, code, quote_date)
+        if quote:
+            quotes[code] = quote
+            quote_backfilled.append(code)
+            missing_quotes.remove(code)
+
+    if missing_quotes and allow_network and pro is not None:
+        try:
+            time.sleep(API_DELAY)
+            df = pro.daily(ts_code=','.join(missing_quotes), start_date=quote_date, end_date=quote_date)
+            for _, row in df.iterrows():
+                code = row['ts_code']
+                if code not in missing_quotes:
+                    continue
+                quotes[code] = {
+                    'close': round(float(row['close']), 2),
+                    'pctChg': round(float(row['pct_chg']), 2),
+                    'vol': round(float(row['vol']) / 10000, 2),
+                    'quoteDate': f'{quote_date[:4]}-{quote_date[4:6]}-{quote_date[6:]}',
+                }
+                quote_backfilled.append(code)
+            missing_quotes = [code for code in missing_quotes if code not in quotes]
+        except Exception as e:
+            print(f'  Warning: 新入围股行情补取失败: {e}')
+
+    stocks = []
+    for code in target_codes:
+        info = infos[code]
+        item = dict(quotes.get(code) or {})
+        item.update({'code': code, 'name': info['name'], 'industry': info['industry'],
+                     'group': info['group'], 'watchPrice': 0,
+                     'membership': 'fixed' if code in FIXED_STOCKS else 'funnel',
+                     'auto': info.get('auto')})
+        item.setdefault('close', None)
+        item.setdefault('pctChg', None)
+        item.setdefault('vol', None)
+        stocks.append(item)
+    data['stocks'] = stocks
+
+    # 固定/连续成员使用本批已抓公告；仅新出现的成员需要补抓。
+    need_news = [code for code in target_codes if code not in old_news]
+    new_anns = {}
+    if need_news and allow_network and pro is not None:
+        try:
+            new_anns = fetch_announcements(pro, trade_date, codes=need_news) or {}
+        except Exception as e:
+            print(f'  Warning: 新入围股公告补抓失败: {e}')
+    news_entries = []
+    for code in target_codes:
+        info = infos[code]
+        if code in old_news:
+            entry = dict(old_news[code])
+            entry.update({'stockCode': code, 'stockName': info['name'], 'group': info['group'],
+                          'industry': info['industry'],
+                          'membership': 'fixed' if code in FIXED_STOCKS else 'funnel'})
+            entry['itemsStatus'] = entry.get('itemsStatus') or 'ready'
+            entry['items'] = list(entry.get('items') or [])
+        elif code in new_anns:
+            entry = build_holdings_news(new_anns, trade_date, codes=[code])[0]
+        else:
+            entry = {'stockCode': code, 'stockName': info['name'], 'group': info['group'],
+                     'industry': info['industry'],
+                     'membership': 'fixed' if code in FIXED_STOCKS else 'funnel',
+                     'itemsStatus': 'pending', 'items': []}
+        news_entries.append(entry)
+    data['holdingsNews'] = news_entries
+
+    # 新成员融资/RS 可在下一次 nightly 全链计算；固定和连续成员保留本批结果。
+    for key, code_field in (('marginWatch', 'code'), ('stockRS', 'code')):
+        block = data.get(key)
+        if not isinstance(block, dict) or not isinstance(block.get('items'), list):
+            continue
+        retained = []
+        for old in block['items']:
+            code = old.get(code_field)
+            if code not in target:
+                continue
+            item = dict(old)
+            item.update({'code': code, 'name': infos[code]['name'], 'group': infos[code]['group']})
+            retained.append(item)
+        block['items'] = retained
+
+    audit = {
+        'tradeDate': str((data.get('funnel') or {}).get('trade_date') or
+                         f'{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:]}'),
+        'fixedCodes': list(FIXED_STOCKS),
+        'dynamicCodes': dynamic_codes,
+        'entered': entered,
+        'exited': exited,
+        'quoteBackfilled': quote_backfilled,
+        'quotePending': missing_quotes,
+        'announcementsPending': [n['stockCode'] for n in news_entries if n.get('itemsStatus') == 'pending'],
+        'rule': '南微医学、心脉医疗、中国中免、上海机场固定；其余仅按当日第3步形态名单动态进出，重大排雷股已在漏斗中排除；累计5日常驻规则废止。',
+    }
+    data['stockMembership'] = audit
+    print(f"  我的个股最终名单: 固定4 + 动态{len(dynamic_codes)}；新进入{len(entered)}，退出{len(exited)}；"
+          f"行情待补{len(missing_quotes)}，公告待补{len(audit['announcementsPending'])}")
+    return audit
 
 
 def update_step3_history(data):
-    """每日记录第3步入选名单（以 funnel 数据日期为键），并回写累计天数到第3步行（前端展示用）。"""
+    """每日记录第3步名单与历史累计；历史天数不再产生常驻资格。"""
     try:
         funnel = data.get('funnel') or {}
         steps = funnel.get('steps') or []
@@ -2848,7 +3024,7 @@ def update_step3_history(data):
         hist = _load_json_cache(STEP3_HISTORY_PATH, {})
         days = hist.setdefault('days', {})
         meta = hist.setdefault('stocks', {})
-        if td and rows:
+        if td:
             days[td] = sorted({r['code'] for r in rows if r.get('code')})
         for dd in sorted(days)[:-STEP3_HISTORY_KEEP]:
             del days[dd]
@@ -2866,16 +3042,15 @@ def update_step3_history(data):
             hits = [d for d, codes in days.items() if c in codes]
             if hits:
                 m['first'], m['last'] = hits[0], hits[-1]
-        hist['note'] = ('第三步入选历史（2026-09-30 用户指令）：每日记录共振轨+优中选优轨入选名单；'
-                        f'累计≥{STEP3_AUTO_WATCH_DAYS}交易日自动收录观察股（常驻，掉出仅灰态提示）；'
-                        '09-30 一次性回填自 git 历史（第三步 2026-09-27 大改版才有，此前无记录）。')
+        hist['note'] = ('第三步入选历史：每日记录共振轨与形态观察轨最终名单；历史累计天数仅供复盘，'
+                        '不再因累计满5日自动常驻。我的个股仅四只固定，其余随当日第3步名单进出。')
         _save_json_cache(STEP3_HISTORY_PATH, hist)
-        # 回写 rows：累计入选天数（selDays）+ 是否已达收录线
+        # selQualified 仅为旧数据兼容标记，前端和名单逻辑均不再使用。
         for r in rows:
             n = cnt.get(r.get('code'), 0)
             r['selDays'] = n
             r['selQualified'] = n >= STEP3_AUTO_WATCH_DAYS
-        if td and rows:
+        if td:
             print(f"  step3History: {td} 记录 {len(days[td])} 只（"
                   + '、'.join(f"{r['name']}{cnt.get(r['code'], 0)}日" for r in rows) + '）')
     except Exception as e:
@@ -12203,8 +12378,8 @@ def main():
 
     data = load_existing_data()
 
-    # ── 0. 第三步自动收录观察股（2026-09-30 用户指令：累计入选≥5日 cache 驱动并入 STOCKS）──
-    apply_step3_auto_watch()
+    # ── 0. 我的个股取数池：四只固定 + 上一期第3步动态名单（累计5日常驻规则已废止）──
+    apply_funnel_dynamic_universe(data)
 
     # ── 1. Indices (batch) ──
     print("\n[1/17] Fetching indices (batch)...")
@@ -12474,8 +12649,9 @@ def main():
         # 资金统一榜只挂载本批已经生成的证据；不在此处新增任何数据请求。
         attach_sector_flow_evidence(data)
 
-    # ── 17e. 第三步入选历史记录（每日名单入 cache + selDays 回写漏斗行；2026-09-30 用户指令）──
+    # ── 17e. 第3步历史 + 我的个股最终动态名单（历史仅复盘；退出股同步清除下游残留）──
     update_step3_history(data)
+    sync_funnel_stock_membership(pro, trade_date, data)
 
     # ── Metadata ──
     # updateTime 以数据实际最新日期为准（盘中/早间运行时各板块数据仍是前一交易日）

@@ -24,10 +24,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
   const myStocks = data.stocks || [];
   const holdStocks = myStocks.filter((s) => s.group === 'hold');
   const watchStocks = myStocks.filter((s) => s.group === 'watch');
-  // 当前第3步入围 codes（2026-09-30：自动收录股掉出第三步时灰态提示用）
-  const step3Codes = new Set<string>(
-    ((((data.funnel?.steps) || []).find((s) => s.key === 'vcp')?.rows) || []).map((r: any) => r.code)
-  );
+  // 我的个股直接消费后端最终名单：固定四只 + 当日第3步动态股；退出股不再灰态常驻。
   const myETFs = data.myETF || [];
   const sectors = data.sectorCommentary || [];
 
@@ -680,13 +677,18 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
         </div>
       )}
 
-      {/* 我的个股（持股 + 观察股） */}
+      {/* 我的个股：固定四只 + 当日第3步形态入围且未被第4步排雷的动态股 */}
       {(holdStocks.length > 0 || watchStocks.length > 0) && (
-        <div>
-          <h3 className="text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
+        <div id="my-stocks">
+          <h3 className="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
             <Briefcase className="w-4 h-4 text-rose-500" />
             我的个股
+            <span className="text-[10px] font-normal text-slate-400">截至 {data.stockMembership?.tradeDate || data.updateTime}</span>
           </h3>
+          <p className="text-[10px] text-slate-500 mb-3">
+            南微、心脉、中免、上海机场固定；其余按第3步形态＋第4步排雷每日进出，累计5日常驻规则已废止。
+            当前固定 {myStocks.filter((s) => s.membership === 'fixed').length} 只，漏斗动态 {myStocks.filter((s) => s.membership === 'funnel').length} 只。
+          </p>
           {holdStocks.length > 0 && (
             <div className="mb-3">
               <p className="text-xs font-semibold text-slate-500 mb-1.5 flex items-center gap-1">
@@ -695,20 +697,24 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {holdStocks.map((s) => (
-                  <div key={s.code} className="bg-white border border-rose-100 rounded-lg px-3 py-2 shadow-sm">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                  <div key={s.code} className="bg-white border border-rose-100 rounded-lg px-3 py-2 shadow-sm" data-membership={s.membership}>
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                       <span className="text-sm font-semibold text-slate-800 truncate">{s.name}</span>
                       {s.industry && (
                         <Badge variant="outline" className="text-[10px] h-4 px-1 border-slate-200 text-slate-500 flex-shrink-0">
                           {s.industry}
                         </Badge>
                       )}
+                      <Badge className={`text-[9px] h-4 px-1 border-0 ${s.membership === 'fixed' ? 'bg-rose-500 text-white' : 'bg-violet-500 text-white'}`}
+                             title={s.membership === 'fixed' ? '用户指定固定保留，不受漏斗进出影响' : `当日第3步入围且未被第4步排雷；历史累计${s.auto?.days ?? 0}日${s.auto?.since ? `，首次${s.auto.since}` : ''}；次日未入围即退出`}>
+                        {s.membership === 'fixed' ? '固定' : `漏斗动态${s.auto?.days ? `·累计${s.auto.days}日` : ''}`}
+                      </Badge>
                     </div>
                     <div className="flex items-end justify-between mt-0.5">
-                      <span className="text-[10px] text-slate-400">{s.code}</span>
+                      <span className="text-[10px] text-slate-400">{s.code}{s.quoteDate ? ` · ${s.quoteDate}` : ''}</span>
                       <div className="text-right leading-tight">
                         <span className="text-sm font-bold text-slate-700 mr-1.5">{s.close?.toFixed(2) ?? '-'}</span>
-                        <span className={`text-xs font-semibold ${pctClass(s.pctChg)}`}>{fmtPct(s.pctChg)}</span>
+                        <span className={`text-xs font-semibold ${s.pctChg == null ? 'text-slate-400' : pctClass(s.pctChg)}`}>{s.pctChg == null ? '—' : fmtPct(s.pctChg)}</span>
                       </div>
                     </div>
                     {marginBadge(s.code)}
@@ -726,34 +732,24 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {watchStocks.map((s) => (
-                  <div key={s.code} className="bg-white border border-slate-200 rounded-lg px-3 py-2 shadow-sm">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                  <div key={s.code} className="bg-white border border-slate-200 rounded-lg px-3 py-2 shadow-sm" data-membership={s.membership}>
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                       <span className="text-sm font-semibold text-slate-800 truncate">{s.name}</span>
                       {s.industry && (
                         <Badge variant="outline" className="text-[10px] h-4 px-1 border-slate-200 text-slate-500 flex-shrink-0">
                           {s.industry}
                         </Badge>
                       )}
+                      <Badge className={`text-[9px] h-4 px-1 border-0 ${s.membership === 'fixed' ? 'bg-rose-500 text-white' : 'bg-violet-500 text-white'}`}
+                             title={s.membership === 'fixed' ? '用户指定固定保留，不受漏斗进出影响' : `当日第3步入围且未被第4步排雷；历史累计${s.auto?.days ?? 0}日${s.auto?.since ? `，首次${s.auto.since}` : ''}；次日未入围即退出`}>
+                        {s.membership === 'fixed' ? '固定' : `漏斗动态${s.auto?.days ? `·累计${s.auto.days}日` : ''}`}
+                      </Badge>
                     </div>
-                    {/* 第三步自动收录标记（2026-09-30 用户指令：常驻，掉出仅灰态提示） */}
-                    {s.auto && (
-                      step3Codes.has(s.code) ? (
-                        <Badge className="mt-0.5 text-[9px] h-4 px-1 border-0 bg-violet-500 text-white"
-                               title={`自动收录：第三步累计入选${s.auto.days}个交易日（≥5日达标），${s.auto.since}起收录；入选期间保持关注`}>
-                          🤖第三步入选{s.auto.days}日·{s.auto.since}收录
-                        </Badge>
-                      ) : (
-                        <Badge className="mt-0.5 text-[9px] h-4 px-1 border-0 bg-slate-300 text-slate-600"
-                               title={`自动收录：第三步累计入选${s.auto.days}个交易日，${s.auto.since}起收录；当前已掉出第三步（常驻观察，剔除需手动决定）`}>
-                          🤖第三步入选{s.auto.days}日收录·已掉出第三步
-                        </Badge>
-                      )
-                    )}
                     <div className="flex items-end justify-between mt-0.5">
-                      <span className="text-[10px] text-slate-400">{s.code}</span>
+                      <span className="text-[10px] text-slate-400">{s.code}{s.quoteDate ? ` · ${s.quoteDate}` : ''}</span>
                       <div className="text-right leading-tight">
                         <span className="text-sm font-bold text-slate-700 mr-1.5">{s.close?.toFixed(2) ?? '-'}</span>
-                        <span className={`text-xs font-semibold ${pctClass(s.pctChg)}`}>{fmtPct(s.pctChg)}</span>
+                        <span className={`text-xs font-semibold ${s.pctChg == null ? 'text-slate-400' : pctClass(s.pctChg)}`}>{s.pctChg == null ? '—' : fmtPct(s.pctChg)}</span>
                       </div>
                     </div>
                     {marginBadge(s.code)}
@@ -813,14 +809,15 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
 
       {/* Fund Source Cards（五路资金态度条）已于 2026-09-27 按用户指令删除；底层数据块 nationalETFWatch/northbound/southbound 等继续取数，其他栏目仍在用 */}
 
-      {/* 持仓表现 - 公告/新闻/关联信息 */}
+      {/* 我的个股公告：与最终动态名单同序；名单变化时重置到首个固定股，避免失效选中页 */}
       {data.holdingsNews && data.holdingsNews.length > 0 && (
-        <div className="mt-6">
+        <div className="mt-6" id="my-stocks-news">
           <h3 className="text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
             <FileText className="w-4 h-4 text-indigo-500" />
-            持仓表现 · 公告与动态
+            我的个股 · 公告与动态
           </h3>
-          <Tabs defaultValue={data.holdingsNews[0].stockCode} className="w-full">
+          <Tabs key={data.holdingsNews.map((h) => h.stockCode).join('|')}
+                defaultValue={data.holdingsNews[0].stockCode} className="w-full">
             <div className="overflow-x-auto -mx-1 px-1">
               <TabsList className="inline-flex h-9 bg-slate-100 w-auto">
                 {data.holdingsNews.map((h) => (
@@ -833,7 +830,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
             </div>
             {data.holdingsNews.map((h) => (
               <TabsContent key={h.stockCode} value={h.stockCode} className="mt-2">
-                <div className="flex items-center gap-2 mb-2 px-1">
+                <div className="flex items-center gap-2 mb-2 px-1 flex-wrap">
                   <span className="text-sm font-bold text-slate-800">{h.stockName}</span>
                   <span className="text-[10px] text-slate-400">{h.stockCode}</span>
                   {h.industry && (
@@ -850,10 +847,17 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                       {h.group === 'hold' ? '持股' : '观察'}
                     </Badge>
                   )}
+                  {h.membership && (
+                    <Badge variant="outline" className="text-[10px] h-4 px-1 border-violet-200 text-violet-600 bg-violet-50">
+                      {h.membership === 'fixed' ? '固定' : '漏斗动态'}
+                    </Badge>
+                  )}
                 </div>
                 <ScrollArea className="h-48 rounded-lg border border-slate-200 bg-white">
                   <div className="p-3 space-y-2">
-                    {h.items.length === 0 ? (
+                    {h.itemsStatus === 'pending' ? (
+                      <p className="text-xs text-amber-600 text-center py-8">公告待补抓；当前空列表不代表近 3 个交易日无公告</p>
+                    ) : h.items.length === 0 ? (
                       <p className="text-xs text-slate-400 text-center py-8">近 3 个交易日暂无公告</p>
                     ) : (
                       h.items.map((item, i) => (

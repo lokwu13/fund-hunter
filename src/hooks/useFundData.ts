@@ -39,7 +39,10 @@ export interface StockItem {
   pctChg?: number;
   vol?: number;
   watchPrice?: number;
-  /** 第三步入选≥5日自动收录标记（2026-09-30 用户指令；手动配置股无此字段） */
+  /** 固定保留或当日漏斗动态；动态股次日未入围即退出。 */
+  membership?: 'fixed' | 'funnel';
+  quoteDate?: string | null;
+  /** 第3步历史累计，仅用于复盘，不再代表常驻资格。 */
   auto?: { source: string; days: number; since: string } | null;
 }
 
@@ -366,6 +369,17 @@ export interface FundData {
     isAnomaly?: boolean;
   }>;
   stocks: StockItem[];
+  stockMembership?: {
+    tradeDate: string;
+    fixedCodes: string[];
+    dynamicCodes: string[];
+    entered: string[];
+    exited: string[];
+    quoteBackfilled?: string[];
+    quotePending?: string[];
+    announcementsPending?: string[];
+    rule: string;
+  };
   northbound: { today: number; week: number; month?: number; medical?: number; updateTime?: string; note?: string };
   southbound: { today: number; week: number; month: number; updateTime?: string };
   sectorCommentary?: Array<{
@@ -1386,6 +1400,8 @@ export interface FundData {
     stockName: string;
     group?: 'hold' | 'watch';
     industry?: string;
+    membership?: 'fixed' | 'funnel';
+    itemsStatus?: 'ready' | 'pending';
     items: Array<{
       type: string;
       date: string;
