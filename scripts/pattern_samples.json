@@ -1,5 +1,5 @@
 {
-  "version": 97,
+  "version": 98,
   "description": "资金猎人用户形态样本库；只评估PIT形态识别，不是收益或市场胜率回测。",
   "asOfRule": "每个样本只保留asOf当日及此前OHLCV；案例终点或用户指定买点为asOf，不使用未来数据。",
   "labelModes": {
@@ -64,6 +64,56 @@
     {"id":"N10","code":"600985.SH","name":"淮北矿业","dateRange":"截至20261029","asOf":"20261029","sampleClass":"明确反例","labelMode":"forbid_only","forbiddenCategories":["杯柄型"],"userLabel":"不是杯柄","source":"real95"},
     {"id":"N11","code":"000415.SZ","name":"渤海租赁","dateRange":"截至20261029","asOf":"20261029","sampleClass":"明确反例","labelMode":"forbid_only","forbiddenCategories":["杯柄型"],"userLabel":"不是杯柄","source":"real95"},
     {"id":"N12","code":"600795.SH","name":"国电电力","dateRange":"截至20261027","asOf":"20261027","sampleClass":"明确反例","labelMode":"forbid_only","forbiddenCategories":["杯柄型"],"userLabel":"旧杯柄不得入围；首次信号新鲜度0~5日不变","source":"current_cache"}
+  ],
+  "structureReferenceCards": [
+    {
+      "id": "VCP-300866-20261204",
+      "code": "300866.SZ",
+      "name": "安克创新",
+      "dateRange": "20261023~20261204",
+      "asOf": "20261204",
+      "userLabel": "标准VCP结构正例",
+      "structuralCategory": "VCP收缩型",
+      "currentSystemCategory": "底部整理",
+      "currentSystemStatus": "bottomShapeWatch/eligible；funnel/steps/3/bottomShapeRows",
+      "calibrationEvidence": {
+        "completeTradingDays": 31,
+        "swingHighDates": ["20261026", "20261105", "20261123", "20261130"],
+        "contractionsPct": [19.4278, 11.8605, 8.1111],
+        "volumeLastToFirst": 0.883,
+        "pivot": 115.63,
+        "asOfClose": 113.15,
+        "distToPivotPct": 2.1918,
+        "dailyTrendAfterGapRepair": {
+          "closeAboveMA50": true,
+          "ma50": 112.9936,
+          "ma150": 117.2002,
+          "ma200": 114.1347,
+          "strictBullish": false
+        }
+      },
+      "currentBlockers": [
+        "现有60日窗口最大回撤29.0780%，超过15%结构门。",
+        "现有摆动VCP要求每段收缩不超过8%；本样本三段为19.4278%→11.8605%→8.1111%，虽逐段收缩但仍被该门拦截。",
+        "补齐日线后，20261204收盘已高于MA50，但MA50>MA150>MA200严格多头排列仍不成立。"
+      ],
+      "dataQuality": {
+        "remoteCacheTradingDays": 29,
+        "ifindTradingDays": 31,
+        "missingDates": ["20261130", "20261201"],
+        "priceSource": "iFinD ifind_get_price；不复权；区间20261023~20261204；Tushare缓存缺两日，以iFinD复核。",
+        "note": "缓存缺口会影响均线与形态回放；补齐缺口只消除收盘未高于MA50这一项，不消除严格多头排列门。"
+      },
+      "breakoutReview": {
+        "date": "20261207",
+        "close": 124.0,
+        "pctChange": 9.59,
+        "source": "iFinD ifind_get_stock_realtime_price",
+        "sourceTime": "202612071500",
+        "note": "实时快照用于核验用户所述突破；当日完整日线尚未进入生产缓存。"
+      },
+      "usage": "作为VCP结构比对标准卡；保留当前正式分类与全部拦截证据，不因单个样本自动绕过现行日线趋势和收缩硬门。"
+    }
   ],
   "observationOnly": [
     {"name":"顾家家居","instruction":"只加观察池，不另外改变规则，不用于反推放宽。"},
