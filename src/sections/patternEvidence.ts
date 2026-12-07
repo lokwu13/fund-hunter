@@ -119,9 +119,12 @@ export interface PatternEpisode {
   name: string;
   patternType: string;
   structurePath?: string | null;
-  vcpEntryId?: 'low_vol_tight' | null;
-  vcpEntryLabel?: '低量窄幅独立VCP' | null;
+  vcpEntryId?: 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | null;
+  vcpEntryLabel?: '低量窄幅独立VCP' | '底部反转VCP' | null;
   vcpStructure?: VcpLowVolTightEvidence | null;
+  originPatternEvidence?: PatternEvidence | null;
+  originBottomReversal?: VcpBottomReversalEvidence | null;
+  originDefects?: string[];
   gestationStart: string;
   gestationEnd: string;
   pivot: number;
@@ -174,6 +177,36 @@ export function completeBottomEvidence(evidence?: PatternEvidence | null) {
     && evidence.valuationPass === true && (evidence.valuationScorePct ?? 101) <= 40;
 }
 
+export interface VcpBottomReversalEvidence {
+  structurePath: 'bottom_reversal';
+  structureFormed: boolean;
+  eligible: boolean;
+  displayEligible: boolean;
+  bottomAdmissionPass: boolean;
+  startDate: string;
+  endDate: string;
+  contractions: number[];
+  segmentCapsPct: [20, 12, 9] | number[];
+  maxDrawdownPct: number;
+  maxDrawdownLimitPct: 30 | number;
+  volumeLastToFirst: number | null;
+  pivot: number;
+  distPct: number;
+  dailyTrend?: VcpDailyTrendEvidence;
+  dailyTrendPass: boolean;
+  vcpGestation?: VcpGestationEvidence;
+  gestationPass: boolean;
+  defects?: string[];
+}
+
+export function vcpBottomReversalText(
+  evidence?: VcpBottomReversalEvidence | null,
+  bottom?: PatternEvidence | null,
+) {
+  if (!evidence) return '底部反转VCP证据缺失';
+  return `底部反转VCP（bottom_reversal）：${evidence.startDate}～${evidence.endDate}；三段${(evidence.contractions || []).join('→')}%（上限20%→12%→9%，相邻相对差异≤5%）；60日最大回撤${evidence.maxDrawdownPct ?? '—'}%≤30%；末/首段均量比${evidence.volumeLastToFirst ?? '—'}；枢轴${evidence.pivot ?? '—'}，距枢轴${evidence.distPct ?? '—'}%；正式周线底部、完整区间资金与自身估值共同确认=${evidence.bottomAdmissionPass ? '是' : '否'}；底部区间净流入${bottom?.intervalNetInflow ?? '—'}亿元/覆盖${bottom?.moneyflowCoveragePct ?? 0}%/估值分位${bottom?.valuationScorePct ?? '—'}%；日线未严格多头只入瑕疵储备，不升精选或无瑕疵共振`;
+}
+
 /** 旧缓存或缺证据对象不得在前端继续伪装成正式VCP/平台/底部；旧标签仅作快照兼容。 */
 export function formalPatternDisplayable(item: {
   pattern?: string;
@@ -182,10 +215,19 @@ export function formalPatternDisplayable(item: {
   dailyTrendPass?: boolean | null;
   vcpGestation?: VcpGestationEvidence | null;
   gestationPass?: boolean | null;
-  vcpEntryId?: 'low_vol_tight' | 'fixed_base' | null;
+  vcpEntryId?: 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | null;
   vcpStructure?: VcpLowVolTightEvidence | null;
+  bottomReversal?: VcpBottomReversalEvidence | null;
 }) {
   if (item.pattern === 'VCP收缩型') {
+    if (item.vcpEntryId === 'bottom_reversal' || item.bottomReversal) {
+      const bottom = item.bottomReversal;
+      // 独立底部反转入口允许日线瑕疵展示；其它VCP的严格日线门不变。
+      return bottom?.structureFormed === true && bottom.eligible === true
+        && bottom.displayEligible === true && bottom.bottomAdmissionPass === true
+        && item.vcpGestation?.pass === true && item.gestationPass === true
+        && completeBottomEvidence(item.patternEvidence);
+    }
     const dailyPassed = item.vcpDailyTrend?.pass === true && item.dailyTrendPass === true;
     const independentPassed = item.vcpEntryId !== 'low_vol_tight' || item.vcpStructure?.pass === true;
     return dailyPassed && independentPassed

@@ -8,7 +8,7 @@ import {
   Crown, Trophy, TrendingDown as TrendDown, Radar, Sprout, Swords
 } from 'lucide-react';
 import type { FundData } from '@/hooks/useFundData';
-import { formalPatternDisplayable, patternEvidenceText, vcpDailyTrendText, vcpGestationText, vcpLowVolTightText } from './patternEvidence';
+import { formalPatternDisplayable, patternEvidenceText, vcpBottomReversalText, vcpDailyTrendText, vcpGestationText, vcpLowVolTightText } from './patternEvidence';
 import PatternHistoryLabel from './PatternHistoryLabel';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
@@ -24,7 +24,7 @@ type VcpDisplayItem = NonNullable<FundData['vcpStocks']>['items'][number] & {
   track?: 'reson' | 'cherry' | 'reserve';
   displayGroup?: 'resonance' | 'pattern_observation';
   reserveReasons?: string[];
-  patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'qualified' | 'fuzzy';
+  patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | 'qualified' | 'fuzzy';
   patternLabel?: string;
   smartMoneyPosDays?: number;
   moneyConfirmation?: {
@@ -1028,13 +1028,16 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                       const prevGrp = idx > 0 ? grpOf(patternDisplayItems[idx - 1]) : null;
                       const isDefect = !!it.defects?.length;
                       const isResonance = it.displayGroup === 'resonance';
-                      const isPlatform = !!it.patternEvidence;
                       const isContract = it.pattern === 'VCP收缩型';
+                      const isBottomReversal = isContract && (it.vcpEntryId === 'bottom_reversal' || !!it.bottomReversal);
+                      const isPlatform = !!it.patternEvidence && !isBottomReversal;
                       const isFixedBase = isContract && !!it.fixedBase;
                       const isLowVolTight = isContract && it.vcpEntryId === 'low_vol_tight' && !!it.vcpStructure;
                       const isCup = it.pattern === '杯柄型' && !!it.cupHandle;
                       const isFlag = it.pattern === '旗形整理' && !!it.flag;
-                      const lv = isLowVolTight
+                      const lv = isBottomReversal
+                        ? it.bottomReversal
+                        : isLowVolTight
                         ? (it.lowVolTight ?? it.vcpStructure)
                         : isFixedBase
                         ? it.fixedBase
@@ -1043,6 +1046,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                         : (it.daily?.formed ? it.daily : it.weekly);
                       const pv = it.patternEpisode
                         ? { pivot: it.buyPoint?.pivot, distPct: it.buyPoint?.distanceToPivotPct }
+                        : isBottomReversal ? it.bottomReversal
                         : isLowVolTight ? (it.lowVolTight ?? { pivot: it.buyPoint?.pivot, distPct: it.buyPoint?.distanceToPivotPct })
                         : isFixedBase ? it.fixedBase : isCup ? it.cupHandle : isFlag ? it.flag : (isPlatform ? it.patternEvidence : lv);
                       return (
@@ -1083,7 +1087,9 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                   className={`text-[10px] font-bold text-white rounded px-1.5 py-0.5 ${
                                     isDefect ? 'bg-amber-600' : it.pattern === '杯柄型' ? 'bg-violet-500' : isContract ? 'bg-orange-500' : it.pattern === '旗形整理' ? 'bg-sky-500' : it.pattern === '底部整理' ? 'bg-slate-500' : it.pattern === '高位平台⚠️' ? 'bg-amber-500' : 'bg-teal-500'
                                   }`}
-                                  title={isLowVolTight
+                                  title={isBottomReversal
+                                    ? `${vcpBottomReversalText(it.bottomReversal, it.patternEvidence)}\n${vcpDailyTrendText(it.vcpDailyTrend)}\n${vcpGestationText(it.vcpGestation)}`
+                                    : isLowVolTight
                                     ? `${vcpLowVolTightText(it.vcpStructure)}\n${vcpDailyTrendText(it.vcpDailyTrend)}\n${vcpGestationText(it.vcpGestation)}`
                                     : isFixedBase
                                     ? `${it.patternNote || `固定区间VCP：${it.fixedBase.days}日振幅${it.fixedBase.amplitude}%·三段振幅${(it.fixedBase.segAmps || []).join('→')}%·区间/前20日均量${it.fixedBase.volRatio}·仅使用识别日当时数据`}\n${vcpDailyTrendText(it.vcpDailyTrend)}`
@@ -1094,7 +1100,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                     : isFlag
                                     ? `旗面${it.flag.days}天·振幅${it.flag.amplitude}%·旗杆+${it.flag.polePct}%·量比${it.flag.volRatio}·一年分位${it.histPct ?? '—'}%`
                                     : patternEvidenceText(it.patternEvidence)}
-                                >{isDefect ? `模糊·${it.patternLabel || it.pattern}` : isLowVolTight ? 'VCP·低量窄幅' : it.cupHandle?.breakout ? ((it.cupHandle.breakoutAge ?? 0) <= 3 ? '🚀 杯柄突破初期' : '杯柄首次信号后观察') : it.patternLabel || it.pattern}</span>
+                                >{isDefect ? `模糊·${it.patternLabel || it.pattern}` : isBottomReversal ? '底部反转VCP' : isLowVolTight ? 'VCP·低量窄幅' : it.cupHandle?.breakout ? ((it.cupHandle.breakoutAge ?? 0) <= 3 ? '🚀 杯柄突破初期' : '杯柄首次信号后观察') : it.patternLabel || it.pattern}</span>
                                 {it.classicScore != null && (
                                   <span title={it.classicNote} className={`inline-block ml-1 rounded border px-1 py-0.5 text-[9px] font-semibold ${isDefect ? 'border-amber-200 bg-amber-50 text-amber-700' : it.classicScore >= 85 ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
                                     {it.classicLabel}·{it.classicScore}
@@ -1111,7 +1117,9 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                   </p>
                                 )}
                                 <p className={`text-[9px] mt-0.5 ${isDefect ? 'text-slate-400' : isResonance ? 'text-violet-400' : 'text-slate-400'}`}>
-                                  {isLowVolTight
+                                  {isBottomReversal
+                                    ? `底部反转三段${(it.bottomReversal?.contractions || []).join('→')}%·回撤${it.bottomReversal?.maxDrawdownPct ?? '—'}%·末/首量比${it.bottomReversal?.volumeLastToFirst ?? '—'}`
+                                    : isLowVolTight
                                     ? `${it.vcpStructure.tradingDays}日·振幅${it.vcpStructure.amplitudePct}%·低于VOL20 ${it.vcpStructure.belowVol20RatioPct}%`
                                     : isFixedBase
                                     ? `固定区间${it.fixedBase.days}日·振幅${it.fixedBase.amplitude}%·三段${(it.fixedBase.segAmps || []).join('→')}%`
@@ -1127,6 +1135,13 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                     ? `${it.patternEvidence.days ?? it.patternEvidence.weeks}${it.pattern === '底部整理' ? '周' : '日'}·振幅${it.patternEvidence.amplitude}%·区间净流入${it.patternEvidence.intervalNetInflow}亿`
                                     : '—'}
                                 </p>
+                                {isBottomReversal && (
+                                  <div className="mt-1 max-w-[360px] rounded bg-orange-50 px-2 py-1 text-left text-[9px] leading-relaxed text-orange-800">
+                                    <p>{vcpBottomReversalText(it.bottomReversal, it.patternEvidence)}</p>
+                                    <p className="mt-1">{vcpDailyTrendText(it.vcpDailyTrend)}</p>
+                                    <p className="mt-1">{vcpGestationText(it.vcpGestation)}</p>
+                                  </div>
+                                )}
                                 {isLowVolTight && (
                                   <div className="mt-1 max-w-[360px] rounded bg-orange-50 px-2 py-1 text-left text-[9px] leading-relaxed text-orange-800">
                                     <p>{vcpLowVolTightText(it.vcpStructure)}</p>

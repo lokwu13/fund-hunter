@@ -103,6 +103,8 @@ def register_gestation(history, code, name, candidate, as_of, origin_formal=True
         'dailyTrend': copy.deepcopy(candidate.get('dailyTrend')),
         'vcpGestation': copy.deepcopy(candidate.get('vcpGestation')),
         'originPatternEvidence': copy.deepcopy(candidate.get('patternEvidence')),
+        'originBottomReversal': copy.deepcopy(candidate.get('bottomReversal')),
+        'originDefects': list(candidate.get('defects') or []),
     }
     key = _pending_key(record)
     for i, old in enumerate(stock['pending']):
@@ -152,6 +154,8 @@ def _episode_from_pending(pending, bar):
         'sidewaysScore': pending.get('sidewaysScore'), 'dailyTrend': copy.deepcopy(pending.get('dailyTrend')),
         'vcpGestation': copy.deepcopy(pending.get('vcpGestation')),
         'originPatternEvidence': copy.deepcopy(pending.get('originPatternEvidence')),
+        'originBottomReversal': copy.deepcopy(pending.get('originBottomReversal')),
+        'originDefects': list(pending.get('originDefects') or []),
     }
 
 
@@ -211,8 +215,12 @@ def active_candidate(active, bars):
         'vcpGestation': copy.deepcopy(active.get('vcpGestation')),
         'gestationPass': bool((active.get('vcpGestation') or {}).get('pass')) if pattern == 'VCP收缩型' else None,
         'structurePath': active.get('structurePath') or 'persisted_episode',
+        'defects': list(active.get('originDefects') or []),
+        'entryTier': 'fuzzy' if active.get('originDefects') else 'qualified',
         **({'patternEvidence': copy.deepcopy(active['originPatternEvidence'])}
            if active.get('originPatternEvidence') else {}),
+        **({'bottomReversal': copy.deepcopy(active['originBottomReversal'])}
+           if active.get('originBottomReversal') else {}),
     }
 
 
@@ -252,5 +260,10 @@ def candidate_from_formal(pattern, main, daily_trend=None):
         'invalidation': main.get('invalidation'), 'sidewaysLabel': gestation.get('sidewaysLabel'),
         'sidewaysScore': gestation.get('sidewaysScore'), 'dailyTrend': daily_trend or main.get('dailyTrend'),
         'vcpGestation': gestation,
-        'patternEvidence': copy.deepcopy(main) if pattern == '底部整理' else None,
+        'defects': list(main.get('defects') or []),
+        'patternEvidence': (copy.deepcopy(main.get('patternEvidence'))
+                            if main.get('vcpEntryId') == 'bottom_reversal'
+                            else copy.deepcopy(main) if pattern == '底部整理' else None),
+        'bottomReversal': (copy.deepcopy(main)
+                           if main.get('vcpEntryId') == 'bottom_reversal' else None),
     }

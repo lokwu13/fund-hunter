@@ -166,7 +166,7 @@ const GUIDES: Record<string, string> = {
   window: 'standardWindow照常计算；任一六宽基当周动态RSI6≤20且行情新鲜即最后覆盖open；周内会变化',
   broad: '宽基形态＋超买超卖＋ETF，只点触发项',
   sector: '核心沿用原严格门；观察层补漏但不升级共振；ETF仅用可靠映射',
-  vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；高股息仅按各宽基自身周RSI6<20开榜',
+  vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；底部反转须周线底部+完整资金+估值确认，日线瑕疵只入储备；高股息仅按各宽基自身周RSI6<20开榜',
   mine: '入围标的资金、消息与交易风险排查',
 };
 
@@ -197,7 +197,8 @@ export function buildFunnelStepViews(data: any): FunnelStepView[] {
         ? `高股息${dw.triggeredCount || 0}个指数独立触发，各榜前10（合计展示${dw.count || 0}项）`
         : '高股息未展示（无指数自身严格周RSI6<20）';
       const fixedBase = rows.filter((r: any) => r.patternQuality === 'fixed_base').length;
-      conclusion = `形态合格${rows.length}只｜共振${count('reson')}·形态观察${count('cherry') + count('reserve')}（精选${count('cherry')}·储备${count('reserve')}）${fixedBase ? `｜固定区间收缩${fixedBase}只（不升精选）` : ''}｜${dividendText}`;
+      const bottomReversal = rows.filter((r: any) => r.patternQuality === 'bottom_reversal').length;
+      conclusion = `形态合格${rows.length}只｜共振${count('reson')}·形态观察${count('cherry') + count('reserve')}（精选${count('cherry')}·储备${count('reserve')}）${fixedBase ? `｜固定区间收缩${fixedBase}只（不升精选）` : ''}${bottomReversal ? `｜底部反转VCP ${bottomReversal}只（储备）` : ''}｜${dividendText}`;
     }
     return { ...step, conclusion, guide: GUIDES[step.key] || step.guide };
   });

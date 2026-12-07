@@ -11,6 +11,7 @@ import os
 import sys
 import json
 import csv
+import copy
 import io
 import time
 import statistics
@@ -3315,6 +3316,10 @@ def _classic_pattern_assessment(item):
     entry = item.get('vcpEntryId')
     low = item.get('lowVolTight')
     fixed = item.get('fixedBase')
+    bottom_reversal = item.get('bottomReversal')
+    if entry == 'bottom_reversal' or bottom_reversal:
+        return (_classic_swing_vcp_assessment(item, bottom_reversal)
+                if bottom_reversal else None)
     if entry == 'low_vol_tight' or low:
         return _classic_low_vol_vcp_assessment(item, low or item)
     # 旧快照的fixedBase可能未回填vcpEntryId，实际结构优先于缺失的旧标记。
@@ -3353,18 +3358,21 @@ def _funnel_pattern_decision(item, sm_days):
     entry = item.get('vcpEntryId')
     fixed = bool(pattern == 'VCP收缩型'
                  and (entry == 'fixed_base' or item.get('fixedBase')))
+    bottom_reversal = bool(pattern == 'VCP收缩型' and entry == 'bottom_reversal')
     quality = ('fixed_base' if fixed else
+               'bottom_reversal' if bottom_reversal else
                'low_vol_tight' if pattern == 'VCP收缩型' and entry == 'low_vol_tight' else
                'strict' if pattern == 'VCP收缩型' else
                'fuzzy' if defects else 'qualified')
-    label = '固定区间收缩' if fixed else pattern
+    label = ('固定区间收缩' if fixed else
+             VCP_BOTTOM_REVERSAL_ENTRY_LABEL if bottom_reversal else pattern)
     evidence = item.get('patternEvidence') or {}
     interval_net = evidence.get('intervalNetInflow')
-    interval_pass = bool(pattern in ('平台整理', '底部整理')
+    interval_required = bool(pattern in ('平台整理', '底部整理') or bottom_reversal)
+    interval_pass = bool(interval_required
                          and evidence.get('moneyflowCoveragePct') == 100
                          and isinstance(interval_net, (int, float)) and not isinstance(interval_net, bool)
                          and interval_net > 0)
-    interval_required = pattern in ('平台整理', '底部整理')
     required_days = 4 if interval_required else 6
     smart_pass = sm_days >= required_days
     money = {
@@ -3381,6 +3389,7 @@ def _funnel_pattern_decision(item, sm_days):
     cherry = False
     if in_pool:
         if pattern == 'VCP收缩型':
+            # 底部反转入口永远只作储备；其他既有strict/low_vol_tight入口不变。
             cherry = quality in ('strict', 'low_vol_tight') and sm_days >= 6
         elif pattern == '杯柄型':
             cherry = sm_days >= 6
@@ -3392,7 +3401,9 @@ def _funnel_pattern_decision(item, sm_days):
     if not cherry:
         if not in_pool:
             reasons.append('非原精选池')
-        if pattern == 'VCP收缩型' and quality not in ('strict', 'low_vol_tight'):
+        if bottom_reversal:
+            reasons.append('底部反转VCP仅入储备，不升精选')
+        elif pattern == 'VCP收缩型' and quality not in ('strict', 'low_vol_tight'):
             reasons.append('固定区间收缩不升精选' if fixed else 'VCP入口不属于strict/low_vol_tight')
         if pattern in ('平台整理', '底部整理', '旗形整理') and defects:
             reasons.append('形态存在瑕疵')
@@ -3722,7 +3733,9 @@ def build_funnel(data):
             continue
         seen_candidates.add(it['code'])
         bp = it.get('buyPoint') or {}
-        reson = bool(it.get('sector') and it['sector'] in sel_sectors)
+        bottom_reversal_defect = bool(it.get('vcpEntryId') == 'bottom_reversal'
+                                      and not it.get('dailyTrendPass'))
+        reson = bool(it.get('sector') and it['sector'] in sel_sectors and not bottom_reversal_defect)
         sm_days = _smart_money_days(it['code'])
         decision = _funnel_pattern_decision(it, sm_days)
         classic = _classic_pattern_assessment(it) or {}
@@ -3784,6 +3797,7 @@ def build_funnel(data):
                            'vcpEntryId': it.get('vcpEntryId'),
                            'vcpEntryLabel': it.get('vcpEntryLabel'),
                            'vcpStructure': it.get('vcpStructure'),
+                           'bottomReversal': it.get('bottomReversal'),
                            'vcpDailyTrend': it.get('vcpDailyTrend'),
                            'dailyTrendPass': it.get('dailyTrendPass'),
                            'vcpGestation': it.get('vcpGestation'),
@@ -3826,16 +3840,19 @@ def build_funnel(data):
         and not (r.get('yearHighExcluded') or (r.get('patternEvidence') or {}).get('yearHighExcluded'))]
     bottom_eligible = sum(r['qualificationStatus'] == 'eligible' or r['eligible'] for r in bottom_shape_rows)
     bottom_pending = sum(r['qualificationStatus'] == 'pending' for r in bottom_shape_rows)
+    bottom_reversal_count = sum(r.get('patternQuality') == 'bottom_reversal' for r in step3_rows)
     lamp3 = ('🟢' if any(r['distPct'] is not None and r['distPct'] <= 3 for r in step3_rows)
              else '🟡' if step3_rows or bottom_shape_rows else '🔴')
     concl3 = ((f"形态合格{len(step3_rows)}只：🔗共振{n_reson} + 形态观察{n_cherry + n_reserve}"
                f"（⭐精选{n_cherry}·储备{n_reserve}）"
                if step3_rows else '今日无形态合格入选股')
+              + (f"；底部反转VCP {bottom_reversal_count}只（只入储备）" if bottom_reversal_count else '')
               + f"；底部资格合格{bottom_eligible}只/待核验{bottom_pending}只"
                 '（不额外计入形态入选，资格合格≠即时买点）')
     guide3 = ('共振组只含原严格核心板块的原正常名单；观察板块与截断补回候选均不得新增reson。'
               '非共振精选：strict/low_vol_tight VCP或杯柄需6/10天；无瑕疵平台/底部需完整区间净流入>0且4/10天；无瑕疵旗形需6/10天。'
-              'fixed_base仅标固定区间收缩，不升精选；板块中性/偏弱只影响sectorLink说明，不隐藏形态，也不作为重大排雷。'
+              'fixed_base仅标固定区间收缩，不升精选；底部反转VCP须三段20%/12%/9%上限内收紧、完整底部资金与估值确认，永远只入储备；日线未严格多头再标瑕疵且不得进入无瑕疵共振。'
+              '板块中性/偏弱只影响sectorLink说明，不隐藏形态，也不作为重大排雷。'
               '重大排雷股全组硬排除。bottomShapeRows只保留底部资格合格/待核验且未命中一年高位门者，详细bottomShapeWatch仍保留全部原始观察；资格合格不等于即时买点。')
 
     # ── 第4步 排雷（范围=第2步核心/观察龙头∪第3步入围及被排除者∪持仓观察股）──
@@ -9328,6 +9345,155 @@ def _vcp_low_vol_tight_base(bars, min_days=VCP_LOW_VOL_TIGHT_MIN_DAYS,
     return min(pool, key=lambda x: x['selectionScore'])
 
 
+# ── 底部反转型 VCP（2026-12-07 用户批准）──
+# 与 Stage 2 摆动、固定区间、低量窄幅入口并列：允许底部第一段较大，随后三段收紧。
+# 结构成立并不等于正式入围；还必须绑定同一识别日的正式周线底部、区间资金与自身估值证据。
+VCP_BOTTOM_REVERSAL_ENTRY_ID = 'bottom_reversal'
+VCP_BOTTOM_REVERSAL_ENTRY_LABEL = '底部反转VCP'
+VCP_BOTTOM_REVERSAL_WINDOW = 60
+VCP_BOTTOM_REVERSAL_K = 2
+VCP_BOTTOM_REVERSAL_MAX_DD = 0.30
+VCP_BOTTOM_REVERSAL_SEGMENT_MAX_PCT = (20.0, 12.0, 9.0)
+
+
+def _vcp_bottom_reversal_base(bars):
+    """只识别最近连续四个摆动高点形成的三段收缩，不读取未来数据。
+
+    首/中/末段上限分别20%/12%/9%，60日总深度≤30%；相邻段沿用普通摆动VCP
+    的+5%相对容差。日线均线在这里只记录事实，不作结构硬门，正式资格由
+    _apply_bottom_reversal_eligibility 绑定完整底部证据后决定。
+    """
+    ordered = list(bars or [])
+    window = ordered[-VCP_BOTTOM_REVERSAL_WINDOW:]
+    if len(window) < 12:
+        return None
+    swing = _vcp_swing_highs(window, VCP_BOTTOM_REVERSAL_K)
+    if len(swing) < MINERVINI_MIN_CONTR + 1:
+        return None
+    # 只评估以最后一个摆动高点结尾的连续四高点，避免更早无关波动污染当前基底。
+    swing = swing[-(MINERVINI_MIN_CONTR + 1):]
+    depths, segment_vols, segment_lows = [], [], []
+    for first, last in zip(swing, swing[1:]):
+        high = window[first][1]
+        low = min(x[2] for x in window[first:last + 1])
+        if high <= 0 or low <= 0 or last <= first:
+            return None
+        depths.append((high - low) / high * 100)
+        segment_lows.append(low)
+        segment_vols.append(sum(x[4] for x in window[first:last + 1]) / (last - first + 1))
+    window_high = max(x[1] for x in window)
+    window_low = min(x[2] for x in window)
+    max_drawdown = ((window_high - window_low) / window_high * 100
+                    if window_high > 0 and window_low > 0 else 100.0)
+    cap_marks = [depth <= cap + 1e-9
+                 for depth, cap in zip(depths, VCP_BOTTOM_REVERSAL_SEGMENT_MAX_PCT)]
+    adjacent_marks = [True] + [
+        depths[i] <= depths[i - 1] * VCP_SWING_ADJACENT_TOL + VCP_SWING_ADJACENT_EPS
+        for i in range(1, len(depths))]
+    segment_volume_ok = bool(segment_vols[0] > 0 and segment_vols[-1] < segment_vols[0])
+    pivot = window[swing[-1]][1]
+    close = window[-1][3]
+    dist = (pivot / close - 1) * 100 if close > 0 else 999
+    volume_ma = _vcp_volume_ma_evidence(window, len(window))
+    recent_volume = _vcp_recent_volume_quality(window, pivot)
+    right_quality = _vcp_right_side_quality(window)
+    reasons = []
+    if max_drawdown > VCP_BOTTOM_REVERSAL_MAX_DD * 100 + 1e-9:
+        reasons.append(f'60日最大回撤{max_drawdown:.4f}%超过30%')
+    for i, (depth, cap, ok) in enumerate(zip(depths, VCP_BOTTOM_REVERSAL_SEGMENT_MAX_PCT, cap_marks), 1):
+        if not ok:
+            reasons.append(f'第{i}段收缩{depth:.4f}%超过{cap:g}%')
+    if not all(adjacent_marks):
+        reasons.append('相邻收缩相对差异超过5%')
+    if not segment_volume_ok:
+        reasons.append('末段均量未低于首段')
+    for evidence in (volume_ma, recent_volume):
+        if not evidence['pass'] and evidence.get('reason'):
+            reasons.append(evidence['reason'])
+    reasons.extend(right_quality['rejectReasons'])
+    if not (-5.0 <= dist <= VCP_READY_DIST_MAX):
+        reasons.append(f'距枢轴{dist:.1f}%超出VCP就绪窗-5%~+4%')
+    structure = not reasons
+    start_date = window[swing[0]][0]
+    trend = _vcp_daily_trend_gate(ordered)
+    gestation = _vcp_gestation_new_high_gate(
+        ordered, start_date, pivot, window[-1][0], window[swing[0]][1])
+    return {
+        'type': 'VCP收缩型', 'structurePath': VCP_BOTTOM_REVERSAL_ENTRY_ID,
+        'vcpEntryId': VCP_BOTTOM_REVERSAL_ENTRY_ID,
+        'vcpEntryLabel': VCP_BOTTOM_REVERSAL_ENTRY_LABEL,
+        'contractions': [round(x, 4) for x in depths], 'contractionsOk': adjacent_marks,
+        'segmentCapsPct': list(VCP_BOTTOM_REVERSAL_SEGMENT_MAX_PCT),
+        'segmentCapOk': cap_marks, 'count': len(depths),
+        'decreasing': bool(all(adjacent_marks)),
+        'swingHighDates': [window[i][0] for i in swing],
+        'maxDrawdownPct': round(max_drawdown, 4),
+        'maxDrawdownLimitPct': VCP_BOTTOM_REVERSAL_MAX_DD * 100,
+        'volTrend': '递减' if segment_volume_ok else '未递减',
+        'volFirst': round(segment_vols[0], 4), 'volLast': round(segment_vols[-1], 4),
+        'volumeLastToFirst': (round(segment_vols[-1] / segment_vols[0], 6)
+                              if segment_vols[0] > 0 else None),
+        'volumeMA': volume_ma, 'recentVolumeQuality': recent_volume,
+        'rightSideQuality': right_quality, 'rejectReasons': reasons,
+        'pivot': round(pivot, 4), 'distPct': round(dist, 4),
+        'invalidation': round(segment_lows[-1], 4),
+        'volConfirm': round(sum(x[4] for x in ordered[-50:]) / min(50, len(ordered)) * BREAKOUT_VOL_X, 4),
+        'startDate': start_date, 'endDate': window[-1][0], 'anchorHigh': window[swing[0]][1],
+        'structureStartDate': start_date, 'structureEndDate': window[-1][0],
+        'structureFormed': bool(structure), 'formed': False,
+        'eligible': False, 'displayEligible': False,
+        'dailyTrend': trend, 'dailyTrendPass': bool(trend['pass']),
+        'vcpGestation': gestation, 'gestationPass': bool(gestation['pass']),
+        'bottomAdmissionPass': False, 'patternEvidence': None,
+    }
+
+
+def _apply_bottom_reversal_eligibility(candidate, bars, bottom):
+    """结构、孕育期与完整底部证据共同决定资格；均线未多头只进瑕疵储备。"""
+    if not candidate:
+        return None
+    result = dict(candidate)
+    bottom_evidence = copy.deepcopy(bottom) if bottom else None
+    bottom_pass = bool(
+        bottom_evidence and bottom_evidence.get('shapeRecognized') is True
+        and bottom_evidence.get('formalAdmission') is True
+        and bottom_evidence.get('displayEligible') is True
+        and bottom_evidence.get('moneyflowPass') is True
+        and bottom_evidence.get('moneyflowCoveragePct') == 100
+        and isinstance(bottom_evidence.get('intervalNetInflow'), (int, float))
+        and not isinstance(bottom_evidence.get('intervalNetInflow'), bool)
+        and bottom_evidence.get('intervalNetInflow') > 0
+        and bottom_evidence.get('valuationPass') is True
+        and bottom_evidence.get('valuationScorePct') is not None
+        and bottom_evidence.get('valuationScorePct') <= STOCK_VALUATION_MAX_PCT)
+    structure = bool(result.get('structureFormed'))
+    gestation_pass = bool((result.get('vcpGestation') or {}).get('pass'))
+    eligible = bool(structure and bottom_pass and gestation_pass)
+    trend = result.get('dailyTrend') or _vcp_daily_trend_gate(bars)
+    defects = list(result.get('defects') or [])
+    if eligible and not trend.get('pass'):
+        defects.append('日线收盘/MA50/MA150/MA200未全部满足严格多头；底部反转VCP仅入瑕疵储备')
+    reasons = list(result.get('rejectReasons') or [])
+    if not bottom_pass:
+        reasons.extend((bottom_evidence or {}).get('patternReasons') or ['正式周线底部、完整区间资金或自身估值证据缺失'])
+    reasons.extend((result.get('vcpGestation') or {}).get('rejectReasons') or [])
+    # 去重但保持证据顺序；不改变其他VCP入口的 rejectReasons。
+    reasons = list(dict.fromkeys(str(x) for x in reasons if x))
+    result.update({
+        'formed': eligible, 'eligible': eligible, 'displayEligible': eligible,
+        'bottomAdmissionPass': bottom_pass, 'patternEvidence': bottom_evidence,
+        'dailyTrend': trend, 'dailyTrendPass': bool(trend.get('pass')),
+        'gestationPass': gestation_pass, 'defects': defects, 'rejectReasons': reasons,
+        'note': (f"底部反转VCP：{result.get('startDate')}～{result.get('endDate')}，"
+                 f"三段{'→'.join(str(x) for x in result.get('contractions') or [])}%"
+                 f"（上限20%→12%→9%，相邻相对差异≤5%），60日最大回撤{result.get('maxDrawdownPct')}%≤30%，"
+                 f"末/首段均量比{result.get('volumeLastToFirst')}；正式周线底部、完整区间净流入>0与自身PE/PB历史分位≤40%共同确认；"
+                 f"日线严格多头={'通过' if trend.get('pass') else '未通过，仅入瑕疵储备，不升精选或无瑕疵共振'}。"
+                 if eligible else None),
+    })
+    return result
+
+
 def _cup_weekly_trend(bars):
     """杯柄专用长期趋势门（任务86）；不触碰broadOsc的MA50>150>200规则。
 
@@ -10196,6 +10362,73 @@ def _resample_weekly(rows):
     return [weeks[k] for k in order]
 
 
+def _repair_vcp_recent_gaps(pro, trade_date, targets, stock_daily, recent_days=20, exclude=None):
+    """只修复近期真实交易日内部缺口；先一次日历比对，再仅请求缺日股票。
+
+    不对全池无差别回补；失败保留旧行并记录pending。返回完整调用与修复审计，
+    调用方写入vcp_cache，不能把其它数据源的校准文件冒充生产Tushare修复。
+    """
+    exclude = set(exclude or [])
+    codes = [c for c in (targets.keys() if isinstance(targets, dict) else targets)
+             if c not in exclude and stock_daily.get(c)]
+    report = {'asOf': trade_date, 'recentDays': recent_days, 'calendarCalls': 0,
+              'dailyCalls': 0, 'compared': len(codes), 'gapTargets': 0,
+              'repaired': {}, 'repairedDateCount': 0, 'pending': [], 'status': 'ok'}
+    if pro is None or not codes:
+        report['status'] = 'skipped'
+        return report
+    try:
+        start = (datetime.strptime(trade_date, '%Y%m%d') - timedelta(days=45)).strftime('%Y%m%d')
+        report['calendarCalls'] = 1
+        calendar = pro.trade_cal(exchange='SSE', start_date=start, end_date=trade_date,
+                                 is_open='1', fields='cal_date,is_open')
+        if calendar is None or not len(calendar):
+            raise RuntimeError('trade_cal近期开市日为空')
+        dates = sorted({str(r['cal_date']) for _, r in calendar.iterrows()
+                        if ('is_open' not in r or pd.isna(r['is_open']) or int(r['is_open']) == 1)
+                        and str(r['cal_date']) <= trade_date})[-recent_days:]
+        if not dates:
+            raise RuntimeError('trade_cal近期开市日为空')
+        report['openDates'] = dates
+    except Exception as exc:
+        report.update({'status': 'error', 'error': str(exc)[:240]})
+        return report
+
+    for code in codes:
+        old = stock_daily.get(code) or []
+        have = {str(r[0]) for r in old}
+        first = min(have) if have else trade_date
+        expected = [d for d in dates if first <= d <= trade_date]
+        missing = [d for d in expected if d not in have]
+        if not missing:
+            continue
+        report['gapTargets'] += 1
+        try:
+            time.sleep(API_DELAY)
+            report['dailyCalls'] += 1
+            frame = pro.daily(ts_code=code, start_date=dates[0], end_date=trade_date)
+            if frame is None or not len(frame):
+                raise RuntimeError('daily近期回补为空')
+            rows = [[str(r['trade_date']), float(r['close']), float(r['high']),
+                     float(r['low']), float(r['vol'])] for _, r in frame.iterrows()
+                    if dates[0] <= str(r['trade_date']) <= trade_date]
+            stock_daily[code] = _vcp_append_rows(old, rows, max_len=1200)
+            repaired = [d for d in missing if d in {r[0] for r in stock_daily[code]}]
+            if repaired:
+                report['repaired'][code] = repaired
+                report['repairedDateCount'] += len(repaired)
+            remaining = [d for d in missing if d not in repaired]
+            if remaining:
+                report['pending'].append({'code': code, 'missingDates': remaining,
+                                          'reason': 'Tushare近期回补后仍缺日'})
+        except Exception as exc:
+            report['pending'].append({'code': code, 'missingDates': missing,
+                                      'reason': str(exc)[:240]})
+    if report['pending']:
+        report['status'] = 'partial'
+    return report
+
+
 def fetch_vcp_stocks(pro, trade_date, data, today_map):
     """个股级形态精扫（原个股 VCP 精扫，2026-10-01 改名多形态并列：VCP收缩/杯柄/平台整理/旗形整理）：上证50∪中证500∪沪深300∪科创50∪创业板50∪中证1000 成分池 ∩（持仓观察股 ∪ 积聚板块龙头 ∪ vcpWatch信号板块龙头）。
 
@@ -10298,6 +10531,19 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
             vcp.save_cache(c)
             print(f'  vcpStocks backfilled: {len(need)}')
 
+        # 近期内部缺口：一次真实开市日历 + 仅缺日股票回补；长历史回补目标不重复请求。
+        recent_targets = [code for code in targets
+                          if code not in need and stock_daily.get(code)
+                          and stock_daily[code][-1][0] >= stale_cut]
+        gap_report = _repair_vcp_recent_gaps(pro, eff, recent_targets, stock_daily)
+        c['stock_daily'] = stock_daily
+        c['recentDailyGapRepair'] = gap_report
+        if gap_report.get('calendarCalls'):
+            vcp.save_cache(c)
+        print(f"  vcpStocks recent gaps: 比对{gap_report['compared']}只，缺日{gap_report['gapTargets']}只，"
+              f"修复{gap_report['repairedDateCount']}日，pending {len(gap_report['pending'])}，"
+              f"日历/日线调用{gap_report['calendarCalls']}/{gap_report['dailyCalls']}")
+
         # ── 综合建议维度：水温 × 板块合适度（关注优先级，不含操作指令）──
         temp = ((data.get('bondData') or {}).get('marginTrading') or {}).get('temp') or ''
         if '冷' in temp:
@@ -10392,6 +10638,7 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                 fixed_lv = _apply_vcp_daily_trend_eligibility(fixed_lv, bars)
                 platform_vcp = _apply_vcp_daily_trend_eligibility(platform_vcp, bars)
                 low_vol_tight_lv = _vcp_low_vol_tight_base(bars)
+                bottom_reversal_structure = _vcp_bottom_reversal_base(bars)
                 for path, candidate in (('daily_swing', d_lv), ('weekly_swing_daily_trend', w_lv),
                                         ('fixed_base', fixed_lv), ('platform_attribute', platform_vcp),
                                         ('low_vol_tight', low_vol_tight_lv)):
@@ -10410,6 +10657,16 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                             'endDate': gestation.get('endDate'), 'referenceHigh': gestation.get('referenceHigh'),
                             'prematureNewHighs': gestation.get('prematureNewHighs') or [],
                             'reasons': list(gestation.get('rejectReasons') or [])})
+                # 底部反转的日线未多头是允许的展示瑕疵，不写入“被日线门排除”清单；孕育新高仍是硬门。
+                if (bottom_reversal_structure and bottom_reversal_structure.get('structureFormed')
+                        and not bottom_reversal_structure.get('gestationPass')):
+                    gestation = bottom_reversal_structure.get('vcpGestation') or {}
+                    dropped_vcp_gestation.append({
+                        'code': code, 'name': info.get(code, {}).get('name', code), 'path': 'bottom_reversal',
+                        'asOf': bars[-1][0], 'startDate': gestation.get('startDate'),
+                        'endDate': gestation.get('endDate'), 'referenceHigh': gestation.get('referenceHigh'),
+                        'prematureNewHighs': gestation.get('prematureNewHighs') or [],
+                        'reasons': list(gestation.get('rejectReasons') or [])})
                 if platform_vcp and platform_vcp['formed']:
                     pf = dict(pf)
                     pf['vcpAttribute'] = platform_vcp
@@ -10439,6 +10696,9 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                         pattern_val_cache = _update_stock_valuation_cache(pro, eff, [code])
                     valuation_rows = (pattern_val_cache.get('rows') or {}).get(code) or {}
                 bottom = _apply_bottom_eligibility(bottom_structure, bars, flows, valuation_rows)
+                bottom_reversal_lv = _apply_bottom_reversal_eligibility(
+                    bottom_reversal_structure, bars, bottom)
+                b_c3 = bool(bottom_reversal_lv and bottom_reversal_lv.get('displayEligible'))
                 # 一年高位是平台/底部共同位置门；主分支和杯柄失败回退共用同一证据，不得绕门。
                 ext_high = ((hist_pct is not None and hist_pct > 85)
                             or (dist_high250 > -7
@@ -10507,6 +10767,9 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                 elif raw is None and l_c3:
                     # 任务115独立低量窄幅入口不抢占既有strict/fixed/周线或杯柄。
                     raw, main_lv = 'VCP收缩型', low_vol_tight_lv
+                elif raw is None and b_c3:
+                    # 底部反转VCP只在其它正式路径均未入选时承接，不抢占既有形态。
+                    raw, main_lv = 'VCP收缩型', bottom_reversal_lv
                 elif raw is None and not ext_high and plat and plat.get('displayEligible'):
                     raw, main_lv = '平台整理', plat
                 if raw is None:
@@ -10634,7 +10897,8 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                                      f"回归变化{main_lv.get('trendSlopePct')}%、振幅{main_lv.get('amplitude')}%；"
                                      f"区间净流入{main_lv.get('intervalNetInflow')}亿元，"
                                      f"估值{main_lv.get('valuationBasis')}={main_lv.get('valuationScorePct')}%（≤40%）；{metric_note}。")
-                elif main_lv.get('structurePath') == VCP_LOW_VOL_TIGHT_ENTRY_ID:
+                elif main_lv.get('structurePath') in (VCP_LOW_VOL_TIGHT_ENTRY_ID,
+                                                      VCP_BOTTOM_REVERSAL_ENTRY_ID):
                     evidence_note = main_lv.get('note')
                 items.append({'code': code,
                               'name': info.get(code, {}).get('name', code),
@@ -10644,13 +10908,17 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                               'pattern': pattern,
                               'platform': main_lv if pattern in ('平台整理', '底部整理') else plat,
                               'patternEvidence': ((main_lv.get('patternEvidence') or main_lv)
-                                                  if pattern in ('平台整理', '底部整理') else None),
+                                                  if pattern in ('平台整理', '底部整理')
+                                                  or main_lv.get('structurePath') == VCP_BOTTOM_REVERSAL_ENTRY_ID
+                                                  else None),
                               'entryTier': 'fuzzy' if main_lv.get('defects') else 'qualified',
                               'defects': main_lv.get('defects') or [],
                               'cupHandle': ch if pattern == '杯柄型' else None,
                               'flag': fl if pattern == '旗形整理' else None,
                               'fixedBase': fixed_lv if main_lv is fixed_lv else None,
                               'lowVolTight': low_vol_tight_lv if main_lv is low_vol_tight_lv else None,
+                              'bottomReversal': (main_lv if main_lv.get('structurePath') ==
+                                                 VCP_BOTTOM_REVERSAL_ENTRY_ID else None),
                               'vcpEntryId': main_lv.get('vcpEntryId'),
                               'vcpEntryLabel': main_lv.get('vcpEntryLabel'),
                               'vcpStructure': main_lv.get('vcpStructure'),
@@ -10734,12 +11002,15 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
             'droppedByVcpGestationCount': len(dropped_vcp_gestation),
             'droppedByPatternEvidence': dropped_pattern_evidence[:100],
             'droppedByPatternEvidenceCount': len(dropped_pattern_evidence),
+            'recentDailyGapRepair': gap_report,
             'scanScope': scan_scope,
             'note': f'池=沪深300∪中证500∪上证50(中证50)∪创业板50∪科创50∪中证1000 成分全覆盖（index_weight周五刷新）∩总市值≥250亿（daily_basic口径，随成分周更）；精扫=池内全部成分股+持仓观察股(★点名纳入,不受池限)（2026-10-01晚用户指令：由"积聚/信号板块龙头"扩为指数成分全覆盖，当前口径={scan_scope}）；'
+                    '近期日线缺口修复=每晚一次trade_cal获取最近20个真实开市日，本地比对后仅对缺日股票调用daily回补，按日期合并去重；失败保留旧数据并写入recentDailyGapRepair.pending，不以其它来源冒充生产修复；'
                     '形态口径（任务112统一平台/底部证据门，保留任务97周MA状态门）：'
                     '全部形态先查最近已完成周MA150/200：MA150<MA200为明确空头，直接从形态精扫及漏斗第3步剔除，不再作为fuzzy瑕疵展示；MA150=MA200不被本门硬删，仍按原周MA未多头fuzzy；MA150>MA200不因此误杀；不足200根完成周或均线缺失不伪造MA安全通过，沿用各形态原有数据审慎门（杯柄仍拒绝不足）；本门不看价格与均线关系、不新增MA50条件，既有周BOLL深度回踩包容与有效破位门不变；'
                     'VCP收缩型（任务113统一日线趋势门，任务114孕育期新高门，保留任务103结构校准）=所有摆动、固定区间、周线结构和平台型VCP属性路径均须至少200根日线，日线收盘>MA50且MA50>MA150>MA200；VCP不限制接近新高（即接近新高允许），但孕育期内不得先于最终突破创出新高；横盘仅为优选。参考高=孕育起点前最多250个交易日最高收盘与起点锚高孰高，不足20根参考样本明确拒绝；最后一天仅实际收盘>枢轴才可作为正常最终突破豁免；非完全横盘但可入，只降低优选分，不作资格硬门。等号不通过，周线结构的均线仍取原始日线，样本不足或趋势不符记录排除原因；突破事件=孕育结束后首个盘中最高>参考高且收盘>枢轴的交易日，突破日age=0，之后第10个交易日退出；再次入选展示此前不同episode的小字历史记录，首批历史仅为已验证结构回放，不是全市场全历史归档，originFormalAdmission=false时不冒充当时正式入选；严格摆动仍保留完整Stage 2趋势模板，固定区间不额外套用其他Stage 2条件。严格摆动证据须≥3次收缩、每次≤前次1.10且末次<首次、末段均量<首段；务实反复序列只留证据、不再独立成型。严格摆动另须近期量未出现5日/10日>1.08且最近3日/10日>1.10的同步重新放大、近10日无持续下滑（下跌日≥70%+漂移≤-2.5%+20日位置≤25%）或剧烈起伏（单日绝对涨跌≥5%+年化波动≥35%），识别日距枢轴-5%~+4%；不强制MA10≤MA20≤MA50，多窗口短长均量比≤1.20仅作异常放量门；已突破日只审突破前基底量，不用突破大量或后续结果反判。固定区间路径=15~50日+振幅≤10.5%+三段务实价格收缩+区间/前20日均量<1且末段量<首段+相同近期量/右侧质量/枢轴门；按当时紧致度、阶段量比、枢轴距离选最佳；VCP不再应用突破后一年位置瑕疵门；'
                     '任务115低量窄幅独立VCP入口（low_vol_tight）=任一当时可见的31~250日窗口同时满足：区间振幅严格<8%（沿用(区间最高价-区间最低价)/区间最低价，8.00%不通过）；持续>30个交易日（至少31日）；超过90%的区间交易日成交量严格低于当日可见VOL20（含当日及此前19根，恰好90%不通过，20日样本不足日留在分母但不计缩量，等于VOL20不计）；通过任务113日线样本及close>MA50>MA150>MA200严格门与任务114孕育期新高门，接近新高允许，最后正常突破不误杀。满足即取得新入口结构资格，不要求传统三次收缩、规律摆动、阶段量比或右侧质量门；枢轴取最后一日之前区间高点，strict/fixed/周线/平台属性全部保留，共同股票池、数据质量、普通展示窗、突破10日生命周期和历史标签复用；'
+                    '底部反转型VCP独立入口（bottom_reversal，2026-12-07用户批准）=最近60日连续四个K=2摆动高点形成三段收缩，首/中/末段上限20%/12%/9%，相邻段沿用+5%相对容差，60日最大回撤≤30%，末段均量<首段，并复用多窗口量能、近期量质量、右侧质量、-5%~+4%就绪窗及孕育期新高门；必须另有同一识别日正式周线底部、区间资金100%覆盖且累计净流入>0、自身PE/PB历史分位≤40%全部确认。日线未严格多头不否决该独立入口，但明确列瑕疵，只进储备，不升精选，也不进入无瑕疵共振；其它VCP入口的日线硬门和阈值完全不变；'
                     '平台型VCP属性（任务103）保留旧10~50日短平台作为VCP几何/量能属性证据，不直接产生平台整理或底部整理标签；属性首日/内部单日完整性门只作用于VCP属性，不得反向改写新平台或底部资格；'
                     '杯柄型（任务99双背景与柄质量分级）=杯身背景满足前置250日涨幅≥15%（uptrend）或60~120日震荡修复（range_repair：区间跨度≥15%+首末净漂移绝对值≤15%+中位穿越≥2次+杯沿相对区间上沿-15%~+10%）之一，仍须最近完成周BOLL99中轨附近/上方（周收≥中轨×0.97）+周MA150/200通用状态门+杯深12~33%+杯底3%区域至少3日排尖V+杯柄≥40日+双底第二坑最多低4%+柄10~20日振幅≤10%+柄底位于杯体50~80%+枢轴收复原杯沿≥92%+柄前右侧最高超原杯沿≤5%+柄均量<杯身且柄末量≤1.35+一年分位25~82+贴新高中高位拒；干净柄须净漂移绝对值≤5%+全程回归趋势绝对值≤6%+振幅≤8%+10日/全柄均量≤1.05+5日/10日均量≤1.10；干净杯只看全局杯底且展示距枢轴-5~+5；普通精扫在干净杯无候选后可用前后5日确认的局部摆动低点、35~50%柄位或8~10%振幅/温和漂移/多窗口量能瑕疵进入fuzzy，但不得换局部杯身绕过全局杯的杯深/U底/双底/杯身背景/右侧/缩量等独立硬门；持续滑梯（净漂移≤-4%+回归趋势≤-4%+下跌日≥60%+末端处柄区间下45%）硬拒绝；结构或柄质量fuzzy观察到12%时追加距离瑕疵，entryTier=fuzzy；任务86周线瑕疵与有效破位门不变；任务110统一历史高位资格门=几何formed后，以识别日前全部可得日线最高收盘为历史高点，最新收盘距其>-8%直接eligible/display=false且不作为fuzzy展示，恰好-8%及更深回撤通过；输出历史起止/样本数/高点日期与收盘/距离，达到1200根缓存上限明确非上市全史；VCP和底部平台不适用此门；'
                     '用户习惯·早期杯柄信号（任务92新鲜度+任务99干净柄硬门+任务101等待期失效门）=回看至少60交易日，先量价预筛再对候选日前1~3日记忆化运行完整杯柄；早期链只走干净全局杯、50~80%柄位与干净柄，不用局部/35~50%结构fuzzy或柄质量fuzzy重置首次信号；首个有效信号分早期（最高≥枢轴+收盘≥枢轴×0.99+量≥柄均量×1.4）与强确认（收盘≥枢轴+量≥柄均量×1.5）；初始失效位=柄低−A股最小价位0.01；柄锚点后、首个有效信号前任一收盘跌破初始失效位即永久放弃该锚点并继续检查其他锚点，不得收回后复活旧柄；信号后当前跌破同样剔除；首次有效信号后仅5个交易日内可入围，超过即旧信号；'

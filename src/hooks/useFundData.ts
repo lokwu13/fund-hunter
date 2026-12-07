@@ -637,6 +637,13 @@ export interface FundData {
     qualifiedCount?: number;
     fuzzyCount?: number;
     note?: string;
+    recentDailyGapRepair?: {
+      asOf: string; recentDays: number; calendarCalls: number; dailyCalls: number;
+      compared: number; gapTargets: number; repaired: Record<string, string[]>;
+      repairedDateCount: number; openDates?: string[];
+      pending: Array<{ code: string; missingDates: string[]; reason: string }>;
+      status: 'ok' | 'partial' | 'error' | 'skipped'; error?: string;
+    };
     droppedByTrendTemplate?: string[];
     droppedByVcpDailyTrendCount?: number;
     droppedByVcpDailyTrend?: Array<{
@@ -646,7 +653,7 @@ export interface FundData {
     }>;
     droppedByVcpGestationCount?: number;
     droppedByVcpGestation?: Array<{
-      code: string; name: string; path: 'daily_swing' | 'weekly_swing_daily_trend' | 'fixed_base' | 'platform_attribute' | 'low_vol_tight';
+      code: string; name: string; path: 'daily_swing' | 'weekly_swing_daily_trend' | 'fixed_base' | 'platform_attribute' | 'low_vol_tight' | 'bottom_reversal';
       asOf: string; startDate?: string; endDate?: string; referenceHigh?: number | null;
       prematureNewHighs?: Array<{ date: string; high: number; close: number; referenceHigh: number; finalBreakout: boolean }>;
       reasons: string[];
@@ -674,7 +681,7 @@ export interface FundData {
       close: number;
       tag: string;
       pattern?: '杯柄型' | '底部平台型' | '底部整理' | '收缩型' | 'VCP收缩型' | '旗形整理' | '平台整理' | '长平台整理';
-      patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'qualified' | 'fuzzy';
+      patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | 'qualified' | 'fuzzy';
       patternLabel?: string;
       classicScore?: number;
       classicLabel?: '经典度高' | '经典度较高' | '经典度一般' | '瑕疵参考';
@@ -750,9 +757,10 @@ export interface FundData {
       dailyTrendPass?: boolean | null;
       vcpGestation?: import('../sections/patternEvidence').VcpGestationEvidence | null;
       gestationPass?: boolean | null;
-      vcpEntryId?: 'low_vol_tight' | 'fixed_base' | null;
-      vcpEntryLabel?: '低量窄幅独立VCP' | null;
+      vcpEntryId?: 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | null;
+      vcpEntryLabel?: '低量窄幅独立VCP' | '底部反转VCP' | null;
       vcpStructure?: import('../sections/patternEvidence').VcpLowVolTightEvidence | null;
+      bottomReversal?: import('../sections/patternEvidence').VcpBottomReversalEvidence | null;
       vcpAttribute?: {
         formed: boolean; structureFormed?: boolean; eligible?: boolean; displayEligible?: boolean;
         dailyTrendPass?: boolean; dailyTrend?: import('../sections/patternEvidence').VcpDailyTrendEvidence;
