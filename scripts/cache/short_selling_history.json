@@ -119,7 +119,18 @@
       "totalValue": 0,
       "records": [],
       "sourceUrl": "https://www.hkex.com.hk/eng/csm/shortsell/data_tab_short_selling_20261208e.js",
-      "retrievedAt": "2026-12-09T00:55:29+00:00"
+      "retrievedAt": "2026-12-10T01:46:30+00:00"
+    },
+    "2026-12-09": {
+      "asOf": "2026-12-09",
+      "session": "day_close",
+      "currency": "RMB",
+      "universeCount": 2906,
+      "nonZeroCount": 0,
+      "totalValue": 0,
+      "records": [],
+      "sourceUrl": "https://www.hkex.com.hk/eng/csm/shortsell/data_tab_short_selling_20261209e.js",
+      "retrievedAt": "2026-12-10T01:46:29+00:00"
     }
   },
   "h": {
