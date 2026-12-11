@@ -1,21 +1,21 @@
 {
   "version": 1,
   "unit": "公开基金代码/份额（A/C分开计数）",
-  "total": 20869,
-  "validCount": 20860,
+  "total": 20871,
+  "validCount": 20862,
   "validPct": 99.96,
   "counts": {
     "profit": {
-      "count": 6435,
-      "pct": 30.84
+      "count": 18902,
+      "pct": 90.57
     },
     "loss": {
-      "count": 13554,
-      "pct": 64.95
+      "count": 1277,
+      "pct": 6.12
     },
     "flat": {
-      "count": 871,
-      "pct": 4.17
+      "count": 683,
+      "pct": 3.27
     },
     "missing": {
       "count": 9,
@@ -23,58 +23,58 @@
     }
   },
   "distribution": {
-    "tradeDate": "2026-12-09",
-    "validTotal": 20860,
-    "totalCount": 20860,
+    "tradeDate": "2026-12-10",
+    "validTotal": 20862,
+    "totalCount": 20862,
     "totalPct": 100.0,
     "bins": [
       {
         "key": "ge_5",
         "label": "≥+5%",
-        "count": 0,
+        "count": 1,
         "pct": 0.0
       },
       {
         "key": "3_5",
         "label": "+3~+5%",
-        "count": 14,
-        "pct": 0.07
+        "count": 19,
+        "pct": 0.09
       },
       {
         "key": "1_3",
         "label": "+1~+3%",
-        "count": 458,
-        "pct": 2.2
+        "count": 4373,
+        "pct": 20.96
       },
       {
         "key": "0_1",
         "label": "0~+1%",
-        "count": 5963,
-        "pct": 28.59
+        "count": 14509,
+        "pct": 69.55
       },
       {
         "key": "flat",
         "label": "平盘",
-        "count": 871,
-        "pct": 4.18
+        "count": 683,
+        "pct": 3.27
       },
       {
         "key": "neg1_0",
         "label": "-1~0%",
-        "count": 11002,
-        "pct": 52.74
+        "count": 1225,
+        "pct": 5.87
       },
       {
         "key": "neg3_neg1",
         "label": "-3~-1%",
-        "count": 2544,
-        "pct": 12.2
+        "count": 52,
+        "pct": 0.25
       },
       {
         "key": "neg5_neg3",
         "label": "-5~-3%",
-        "count": 8,
-        "pct": 0.04
+        "count": 0,
+        "pct": 0.0
       },
       {
         "key": "le_neg5",
@@ -84,16 +84,16 @@
       }
     ]
   },
-  "asOf": "2026-12-09",
-  "primaryDate": "2026-12-09",
-  "primaryDateValidCount": 19573,
-  "primaryDateValidPct": 93.83,
+  "asOf": "2026-12-10",
+  "primaryDate": "2026-12-10",
+  "primaryDateValidCount": 19577,
+  "primaryDateValidPct": 93.84,
   "earliestDisclosureDate": "2024-05-27",
   "disclosureDateCount": 8,
   "status": "ok",
   "source": "天天基金公开净值排行",
   "sourceUrl": "https://fund.eastmoney.com/data/fundranking.html",
-  "checkedAt": "2026-12-10T01:45:21+00:00",
+  "checkedAt": "2026-12-11T04:45:36+00:00",
   "error": null,
   "note": "天天基金公开净值覆盖，不是完整法定基金名录；家数按公开基金代码/份额计，A/C分开。盈利仅指该披露日增长率>0，不代表持有至今收益；未披露不补0。"
 }
