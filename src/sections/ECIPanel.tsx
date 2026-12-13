@@ -34,6 +34,10 @@ type VcpDisplayItem = NonNullable<FundData['vcpStocks']>['items'][number] & {
   sectorLinkTier?: 'core' | 'watch' | 'neutral' | 'weak';
   sectorLinkLabel?: string;
   sectorLinkReason?: string;
+  conceptSectors?: string[];
+  matchedCoreSectors?: string[];
+  matchedWatchSectors?: string[];
+  resonanceSector?: string | null;
 };
 type VcpDisplayCollection = NonNullable<FundData['vcpStocks']> & {
   resonanceItems?: VcpDisplayItem[];
@@ -41,7 +45,8 @@ type VcpDisplayCollection = NonNullable<FundData['vcpStocks']> & {
 };
 type VcpTrackRow = Pick<VcpDisplayItem,
   'code' | 'track' | 'reserveReasons' | 'patternQuality' | 'patternLabel' |
-  'smartMoneyPosDays' | 'moneyConfirmation' | 'sectorLinkTier' | 'sectorLinkLabel' | 'sectorLinkReason'
+  'smartMoneyPosDays' | 'moneyConfirmation' | 'sectorLinkTier' | 'sectorLinkLabel' | 'sectorLinkReason' |
+  'conceptSectors' | 'matchedCoreSectors' | 'matchedWatchSectors' | 'resonanceSector'
 >;
 
 const TREND_ICONS: Record<string, typeof TrendingUp> = {
@@ -159,6 +164,10 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
       sectorLinkTier: it.sectorLinkTier || linked?.sectorLinkTier,
       sectorLinkLabel: it.sectorLinkLabel || linked?.sectorLinkLabel,
       sectorLinkReason: it.sectorLinkReason || linked?.sectorLinkReason,
+      conceptSectors: it.conceptSectors || linked?.conceptSectors,
+      matchedCoreSectors: it.matchedCoreSectors || linked?.matchedCoreSectors,
+      matchedWatchSectors: it.matchedWatchSectors || linked?.matchedWatchSectors,
+      resonanceSector: it.resonanceSector || linked?.resonanceSector,
     };
   };
   const admittedPatterns = (items: VcpDisplayItem[]) => items.filter(formalPatternDisplayable)
@@ -357,7 +366,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                 </tbody>
               </table>
             </div>
-            <p className="text-[10px] text-slate-400 mt-1.5">主力净流入=特大单+大单买入-卖出（Tushare 口径）；底部积聚分 30 日/60 日双档：持续净流入且行业价格处于长期低位，双档同时命中为🔥共振；吸筹中=资金连续流入但价格未动，启动确认=资金流入+当日大涨，高潮风险=连续流入+5日涨幅过热；低位关注=历史低位（一年分位≤30%或距250日高点回撤≥20%）+连续净流入≥2天但涨幅温和</p>
+            <p className="text-[10px] text-slate-400 mt-1.5">主力净流入=特大单+大单买入-卖出（Tushare 口径）；底部积聚分 30 日/60 日双档：持续净流入且行业/概念价格处于长期低位，双档同时命中为🔥共振；吸筹中=资金连续流入但价格未动，启动确认=资金流入+当日大涨，高潮风险=连续流入+5日涨幅过热；低位关注=历史低位（一年分位≤30%或距250日高点回撤≥20%）+连续净流入≥2天但涨幅温和</p>
             {data.sectorScan.note && (
               <p className="text-[10px] text-slate-400 mt-1">{data.sectorScan.note}</p>
             )}
@@ -368,11 +377,15 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
       {/* 底部资金积聚监测（30日/60日双档） */}
       {data.bottomWatch && (() => {
         const bw = data.bottomWatch;
-        const groups = [
-          { key: 'both', label: '🔥 双档共振 · 30日+60日持续积聚（最扎实）', items: bw.items.filter(i => i.both), cls: 'text-orange-700' },
-          { key: 'd30', label: '30日档 · 较新积聚（早期信号）', items: bw.items.filter(i => i.hit30 && !i.hit60), cls: 'text-teal-700' },
-          { key: 'd60', label: '60日档 · 长期缓慢吸筹', items: bw.items.filter(i => i.hit60 && !i.hit30), cls: 'text-indigo-700' },
-        ].filter(g => g.items.length > 0);
+        const groups = (['行业', '概念'] as const).flatMap(sectorType => {
+          const typedItems = bw.items.filter(i => (i.sectorType || '行业') === sectorType);
+          const prefix = sectorType === '概念' ? '大概念' : '行业';
+          return [
+            { key: `${sectorType}-both`, label: `${prefix} · 🔥 双档共振（30日+60日，最扎实）`, items: typedItems.filter(i => i.both), cls: 'text-orange-700' },
+            { key: `${sectorType}-d30`, label: `${prefix} · 30日档（较新积聚）`, items: typedItems.filter(i => i.hit30 && !i.hit60), cls: 'text-teal-700' },
+            { key: `${sectorType}-d60`, label: `${prefix} · 60日档（长期缓慢吸筹）`, items: typedItems.filter(i => i.hit60 && !i.hit30), cls: 'text-indigo-700' },
+          ].filter(g => g.items.length > 0);
+        });
         const flowCell = (v?: number, ratio?: number) => (
           v === undefined ? <span className="text-slate-300">—</span> : (
             <>
@@ -389,7 +402,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
             <div className="flex items-center justify-between flex-wrap gap-2">
               <CardTitle className="text-sm font-bold flex items-center gap-2">
                 <Sprout className="w-4 h-4 text-teal-600" />
-                底部资金积聚监测（30日 / 60日双档）
+                底部资金积聚监测（行业＋大概念 · 30日 / 60日双档）
               </CardTitle>
               <Badge variant="outline" className="text-xs bg-teal-50 text-teal-700 border-teal-200">
                 {bw.trade_date}
@@ -409,9 +422,9 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
               <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
                 积聚新鲜度：
                 {bw.freshness.map((f: any, i: number) => (
-                  <span key={f.sector}>
+                  <span key={`${f.sectorType || '行业'}:${f.sector}`}>
                     {i > 0 && '；'}
-                    <span className="text-slate-700 font-medium">{f.sector}</span>
+                    <span className="text-slate-700 font-medium">{f.sectorType === '概念' ? '[概念] ' : ''}{f.sector}</span>
                     <span className="text-slate-400"> 首触{f.firstSeen}·连续{f.streakDays}天</span>
                     <span className={f.stage === '新进入积聚' ? 'text-teal-600' : f.stage === '积聚已久' ? 'text-amber-600' : 'text-slate-500'}>
                       （{f.stage}）
@@ -441,8 +454,9 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                       </thead>
                       <tbody>
                         {g.items.map((it: any) => (
-                          <tr key={it.sector} className={`border-b border-slate-50 hover:bg-slate-50/60 align-top${hlRow(it.sector)}`}>
+                          <tr key={`${it.sectorType || '行业'}:${it.sector}`} className={`border-b border-slate-50 hover:bg-slate-50/60 align-top${hlRow(it.sector)}`}>
                             <td className="py-1.5 font-medium text-slate-700">
+                              <span className={`mr-1 text-[9px] rounded px-1 ${it.sectorType === '概念' ? 'bg-violet-100 text-violet-700' : 'bg-cyan-100 text-cyan-700'}`}>{it.sectorType || '行业'}</span>
                               {it.sector}{funnelBadges(it.sector)}
                               {it.dualConfirm && (
                                 <span className="ml-1 text-[9px] bg-amber-100 text-amber-700 rounded px-1 font-bold">双确认</span>
@@ -489,7 +503,8 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                 <p className="text-xs text-slate-400 py-3 text-center">当前无符合条件的板块，监测持续进行中</p>
               )
             )}
-            <p className="text-[10px] text-slate-400 mt-2">判定口径（两档相同，仅窗口不同）：窗口累计净流入&gt;0且≥窗口成交额0.5%；净流入天数占比≥50%；价格底部分位&lt;40%（等权累计收益指数长期分位）；近5日仍净流入。双档共振=30日与60日同时命中。</p>
+            <p className="text-[10px] text-slate-400 mt-2">行业与大概念分别判定、分别排名（两档规则相同）：窗口累计净流入&gt;0且≥窗口成交额0.5%；净流入天数占比≥50%；价格底部分位&lt;40%（成分股等权累计收益的长期分位）；近5日仍净流入。概念按THS真实成分逐日聚合，同一股票可计入多个概念；双档共振=30日与60日同时命中。</p>
+            {bw.coverage && <p className="text-[10px] text-slate-400 mt-1">样本覆盖：行业{bw.coverage.industryDays}日；大概念{bw.coverage.conceptDays}日／监测池{bw.coverage.conceptUniverse}个。历史不足的方向不判定、不补0。</p>}
           </CardContent>
         </Card>
         );
@@ -1064,7 +1079,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                           </td>
                           <td className="text-slate-500">
                             <span title={it.sectorLinkReason}>{it.sector}</span>
-                            {it.sectorLinkLabel && <span className={`block text-[9px] ${it.sectorLinkTier === 'core' ? 'text-violet-600' : it.sectorLinkTier === 'watch' ? 'text-sky-600' : it.sectorLinkTier === 'weak' ? 'text-amber-600' : 'text-slate-400'}`}>{it.sectorLinkLabel}</span>}
+                            {it.sectorLinkLabel && <span title={it.sectorLinkReason} className={`block text-[9px] ${it.sectorLinkTier === 'core' ? 'text-violet-600' : it.sectorLinkTier === 'watch' ? 'text-sky-600' : it.sectorLinkTier === 'weak' ? 'text-amber-600' : 'text-slate-400'}`}>{it.sectorLinkLabel}{it.resonanceSector && it.resonanceSector !== it.sector ? `·${it.resonanceSector}` : ''}</span>}
                             <span className={`block text-[9px] ${it.moneyConfirmation?.confirmed ? 'font-semibold text-emerald-600' : 'text-slate-400'}`} title={it.moneyConfirmation?.label}>
                               {it.moneyConfirmation?.confirmed ? '资金已确认' : '资金待确认'}·{it.smartMoneyPosDays ?? it.mfDays ?? 0}/10天
                             </span>

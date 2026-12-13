@@ -518,7 +518,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                 {r.moneyConfirmation?.confirmed ? '资金已确认' : '资金待确认'}·{r.smartMoneyPosDays ?? 0}/10天
                               </span>
                               <Badge variant="outline" className={`text-[9px] h-4 px-1 ${r.sectorLinkTier === 'core' ? 'border-violet-200 text-violet-700' : r.sectorLinkTier === 'watch' ? 'border-sky-200 text-sky-700' : r.sectorLinkTier === 'weak' ? 'border-amber-200 text-amber-700' : 'border-slate-200 text-slate-500'}`} title={r.sectorLinkReason}>
-                                {r.sectorLinkLabel || '板块联动'}·{r.sector || '—'}
+                                {r.sectorLinkLabel || '板块联动'}·{r.resonanceSector || r.sector || '—'}
                               </Badge>
                               {r.entryTier === 'fuzzy' && <Badge className="text-[9px] h-4 px-1 border-0 bg-amber-500 text-white">瑕疵沉底</Badge>}
                             </div>

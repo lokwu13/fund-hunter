@@ -606,10 +606,13 @@ export interface FundData {
     summary?: string;
     thresholds?: { posRatio: number; pricePos: number; scalePct: number; inflow5d: string };
     counts?: { both: number; d30: number; d60: number };
-    freshness?: Array<{ sector: string; firstSeen: string; streakDays: number; stage: string }>;
+    countsByType?: Record<'行业' | '概念', { both: number; d30: number; d60: number }>;
+    coverage?: { industryDays: number; conceptDays: number; conceptUniverse: number };
+    freshness?: Array<{ sector: string; sectorType?: '行业' | '概念'; firstSeen: string; streakDays: number; stage: string }>;
     dualConfirmNote?: string;
     items: Array<{
       sector: string;
+      sectorType?: '行业' | '概念';
       hit30?: boolean;
       hit60?: boolean;
       both?: boolean;
@@ -703,6 +706,10 @@ export interface FundData {
       sectorLinkTier?: 'core' | 'watch' | 'neutral' | 'weak';
       sectorLinkLabel?: string;
       sectorLinkReason?: string;
+      conceptSectors?: string[];
+      matchedCoreSectors?: string[];
+      matchedWatchSectors?: string[];
+      resonanceSector?: string | null;
       inPool?: boolean;
       stage?: string;
       entryTier?: 'qualified' | 'fuzzy';
@@ -1391,6 +1398,7 @@ export interface FundData {
     items: Array<{
       sector: string;
       subSector?: string;
+      sectorType?: '行业' | '概念';
       reasons: string[];
       priority: number;
       pricePosition?: number;

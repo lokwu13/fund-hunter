@@ -699,6 +699,7 @@ SECTOR_HISTORY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '
 SECTOR_HISTORY_MAX_DAYS = 250   # 历史最长保留交易日数
 SECTOR_BACKFILL_DAYS = 250      # 首次运行回补交易日数（250=一年窗口，支撑历史位置分层；每日 2 次调用，落盘可断点续传）
 BOTTOM_WINDOW = 60              # 底部积聚监测窗口（交易日）
+BOTTOM_CONCEPT_BACKFILL_DAYS = 90  # 概念首跑回补90日，兼顾60日资金档与第2步至少80日形态样本
 BOTTOM_MIN_DAYS = 40            # 历史不足该天数时降级为"数据积累中"
 BOTTOM_TIERS = (30, 60)         # 双档监测窗口（30日=较新积聚，60日=长期扎实吸筹）
 BOTTOM_POS_RATIO = 0.5          # 窗口内净流入天数过半
@@ -726,8 +727,11 @@ def _save_sector_history(hist):
         json.dump(hist, f, ensure_ascii=False)
 
 
-def _aggregate_industry_day(pro, date, ind_map):
-    """单日全市场 moneyflow + daily 按 industry 聚合 → {行业: {net(亿), ret(%), amt(亿)}}（ret 等权）。"""
+def _aggregate_industry_day(pro, date, ind_map, concept_members=None):
+    """单日全市场 moneyflow + daily 聚合行业；传入概念成分时同帧附带概念聚合。
+
+    返回保持旧调用兼容：默认仅sectors；concept_members非None时返回(sectors, concepts)。
+    """
     time.sleep(API_DELAY)
     mf = pro.moneyflow(trade_date=date)
     time.sleep(API_DELAY)
@@ -750,12 +754,17 @@ def _aggregate_industry_day(pro, date, ind_map):
                 sectors[ind]['ret'] = round(float(rg[ind]), 2)
             if ind in ag.index:
                 sectors[ind]['amt'] = round(float(ag[ind]), 2)
+    if concept_members is not None:
+        from bottom_concepts import aggregate_concept_frames
+        return sectors, aggregate_concept_frames(mf, dl, concept_members)
     return sectors
 
 
-def update_sector_history(pro, trade_date):
-    """增量维护行业资金历史。首次/缺历史时回补最近 SECTOR_BACKFILL_DAYS 个交易日；
-    每日落盘一次，中断后下次可续传。返回 (hist, ind_map, name_map)。"""
+def update_sector_history(pro, trade_date, concept_members=None):
+    """增量维护行业250日历史；大概念首跑回补90日，之后逐日延续。
+
+    每日落盘一次，中断后下次可续传。返回 (hist, ind_map, name_map)。
+    """
     basic = pro.stock_basic(exchange='', list_status='L', fields='ts_code,name,industry')
     ind_map = dict(zip(basic['ts_code'], basic['industry']))
     name_map = dict(zip(basic['ts_code'], basic['name']))
@@ -767,26 +776,43 @@ def update_sector_history(pro, trade_date):
     dates = sorted(cal['cal_date'].tolist())[-SECTOR_BACKFILL_DAYS:]
     if trade_date not in dates:
         dates.append(trade_date)
-    # 缺日期 或 存量日期缺 amt 字段（老缓存）都需要重抓
-    def _day_ok(day):
+    concept_dates = set(dates[-BOTTOM_CONCEPT_BACKFILL_DAYS:])
+    # 行业缺日/缺amt重抓；大概念仅回补最近90日，避免首跑250日双倍回补。
+    def _day_ok(day, date):
         secs = day.get('sectors', {})
-        return bool(secs) and all('amt' in s for s in secs.values())
-    todo = [d for d in dates if d not in hist['days'] or not _day_ok(hist['days'][d])]
+        industry_ok = bool(secs) and all('amt' in s for s in secs.values())
+        if not industry_ok:
+            return False
+        if concept_members is not None and date in concept_dates:
+            concepts = day.get('concepts')
+            return isinstance(concepts, dict) and bool(concepts) \
+                and all('amt' in s for s in concepts.values())
+        return True
+    todo = [d for d in dates if d not in hist['days'] or not _day_ok(hist['days'][d], d)]
     if todo:
         print(f"  sector history backfill: {len(todo)} days to fetch ({todo[0]}~{todo[-1]})")
     for d in todo:
         try:
-            hist['days'][d] = {'sectors': _aggregate_industry_day(pro, d, ind_map)}
+            aggregated = _aggregate_industry_day(pro, d, ind_map, concept_members)
+            if concept_members is None:
+                sectors, concepts = aggregated, None
+            else:
+                sectors, concepts = aggregated
+            payload = {'sectors': sectors}
+            if concepts is not None:
+                payload['concepts'] = concepts
+            hist['days'][d] = payload
             _save_sector_history(hist)  # 每日落盘，中断可续
         except Exception as e:
-            print(f"  Warning: industry aggregate failed for {d}: {e}")
+            print(f"  Warning: industry/concept aggregate failed for {d}: {e}")
     _save_sector_history(hist)
-    print(f"  sector history: {len(hist['days'])} days accumulated")
+    concept_days = sum(1 for day in hist['days'].values() if day.get('concepts'))
+    print(f"  sector history: {len(hist['days'])} industry days; {concept_days} concept days accumulated")
     return hist, ind_map, name_map
 
 
-def _today_industry_stocks(pro, trade_date, ind_map, name_map):
-    """当日全市场 moneyflow+daily → {行业: [{name, code, net(亿), pct}]}（按净流入降序）。"""
+def _today_industry_stocks(pro, trade_date, ind_map, name_map, concept_members=None):
+    """当日行业与大概念内个股资金榜；同一名称冲突时保留行业，不静默覆盖。"""
     try:
         time.sleep(API_DELAY)
         mf = pro.moneyflow(trade_date=trade_date)
@@ -797,7 +823,8 @@ def _today_industry_stocks(pro, trade_date, ind_map, name_map):
         pct_map = {}
         if dl is not None and len(dl) > 0:
             pct_map = dict(zip(dl['ts_code'], dl['pct_chg']))
-        mf = mf.copy()
+        mf_all = mf.copy()
+        mf = mf_all.copy()
         mf['industry'] = mf['ts_code'].map(ind_map)
         mf = mf.dropna(subset=['industry']).sort_values('net_mf_amount', ascending=False)
         out = {}
@@ -808,17 +835,25 @@ def _today_industry_stocks(pro, trade_date, ind_map, name_map):
                 'net': round(float(r['net_mf_amount']) / 1e4, 2),
                 'pct': round(float(pct_map.get(r['ts_code'], 0.0)), 2),
             })
+        if concept_members:
+            from bottom_concepts import concept_stock_lists
+            for name, stocks in concept_stock_lists(mf_all, dl, concept_members, name_map).items():
+                if name not in out:
+                    out[name] = stocks
         return out
     except Exception as e:
-        print(f"  Warning: today industry stocks failed: {e}")
+        print(f"  Warning: today industry/concept stocks failed: {e}")
         return {}
 
 
 def _history_series(hist, industry):
-    """行业的逐日 (date, net, ret, amt) 序列，按日期升序。"""
+    """行业/概念逐日 (date, net, ret, amt)；同名时行业优先，概念仅作无行业映射时补位。"""
     rows = []
     for d in sorted(hist['days']):
-        s = hist['days'][d].get('sectors', {}).get(industry)
+        day = hist['days'][d]
+        s = day.get('sectors', {}).get(industry)
+        if s is None:
+            s = day.get('concepts', {}).get(industry)
         if s is not None:
             rows.append((d, s.get('net', 0.0), s.get('ret', 0.0), s.get('amt', 0.0)))
     return rows
@@ -3430,6 +3465,9 @@ def build_funnel(data):
     第2步入选=（积聚期∪启动期）且 板块形态达标（VCP/底部/杯柄任一+缩量极致，2026-09-27 升级）。
     """
     hist = _load_sector_history()
+    from bottom_concepts import cached_stock_concepts
+    stock_concepts = cached_stock_concepts(
+        _load_json_cache(SECTOR_CROWDING_CACHE_PATH, {}) or {})
     flows = {i['name']: i for i in (data.get('sectorFlows') or {}).get('items') or []}
     bw_map = {i['sector']: i for i in (data.get('bottomWatch') or {}).get('items') or []}
     scan_map = {i['sector']: i for i in (data.get('sectorScan') or {}).get('items') or []}
@@ -3566,12 +3604,15 @@ def build_funnel(data):
         lc = lc_map[n]
         if lc not in ('积聚期', '启动期'):
             continue
+        bw_for_type = bw_map.get(n) or {}
+        sector_type = bw_for_type.get('sectorType') or '行业'
         sp = sp_map.get(n)
         if not (sp and sp['qualified']):
             why = ('历史不足80日' if sp is None
                    else '板块形态未命中（VCP/底部/杯柄均无）' if not sp['patterns']
                    else f"量能萎缩未达极致（10/60={sp['volRatio']}>0.85）")
-            dropped2.append({'sector': n, 'lifecycle': lc, 'why': why,
+            dropped2.append({'sector': n, 'sectorType': sector_type,
+                             'lifecycle': lc, 'why': why,
                              'pattern': (sp or {}).get('pattern'),
                              'volRatio': (sp or {}).get('volRatio')})
             continue
@@ -3586,13 +3627,14 @@ def build_funnel(data):
                        for s in sorted(sc['stocks'], key=lambda x: -(x.get('netInflow') or 0))[:2]]
         reason = ''
         if bw:
-            reason = (f"底部积聚：30日流入{bw.get('inflow30d')}亿/60日{bw.get('inflow60d')}亿，"
+            reason = (f"{sector_type}底部积聚：30日流入{bw.get('inflow30d')}亿/60日{bw.get('inflow60d')}亿，"
                       f"价格低位（分位{round((bw.get('pricePosition') or 0) * 100)}%）")
         elif sc:
             reason = f"{sc.get('status')}：连续净流入{sc.get('consecutiveDays')}天，近5日{sc.get('netInflow5d')}亿"
-        eci_parent = SECTOR_TO_L1.get(n, n)
-        eci_bonus = eci_by_parent.get(eci_parent)
-        step2_rows.append({'sector': n, 'lifecycle': lc, 'reason': reason, 'leaders': leaders,
+        eci_parent = SECTOR_TO_L1.get(n, n) if sector_type == '行业' else n
+        eci_bonus = eci_by_parent.get(eci_parent) if sector_type == '行业' else None
+        step2_rows.append({'sector': n, 'sectorType': sector_type,
+                           'lifecycle': lc, 'reason': reason, 'leaders': leaders,
                            'dual': bool(bw and bw.get('both')),
                            'pattern': sp['pattern'], 'volRatio': sp['volRatio'],
                            'patternEvidence': sp['evidence'],
@@ -3624,7 +3666,8 @@ def build_funnel(data):
         flow = flows.get(name) or {}
         if name not in watch_map:
             watch_map[name] = {
-                'sector': name, 'lifecycle': lc_map.get(name), 'tier': 'watch', 'linkEligible': False,
+                'sector': name, 'sectorType': (bw_map.get(name) or {}).get('sectorType') or '行业',
+                'lifecycle': lc_map.get(name), 'tier': 'watch', 'linkEligible': False,
                 'tradeDate': flow_date, 'pattern': (sp or {}).get('pattern'),
                 'volRatio': (sp or {}).get('volRatio'), 'patternEvidence': (sp or {}).get('evidence'),
                 'watchReasons': [], 'leaders': [],
@@ -3735,14 +3778,33 @@ def build_funnel(data):
         bp = it.get('buyPoint') or {}
         bottom_reversal_defect = bool(it.get('vcpEntryId') == 'bottom_reversal'
                                       and not it.get('dailyTrendPass'))
-        reson = bool(it.get('sector') and it['sector'] in sel_sectors and not bottom_reversal_defect)
+        # 行业＋所有真实概念成员关系共同参与联动；一股多概念不互相覆盖。
+        industry_sector = it.get('sector')
+        concept_sectors = stock_concepts.get(it['code'], [])
+        sector_candidates = list(dict.fromkeys(
+            [x for x in [industry_sector] + concept_sectors if x]))
+        matched_core = [x for x in sector_candidates if x in sel_sectors]
+        matched_watch = [x for x in sector_candidates if x in watch_sectors and x not in matched_core]
+        reson = bool(matched_core and not bottom_reversal_defect)
+        resonance_sector = matched_core[0] if reson else None
+        primary_link_sector = (resonance_sector or (matched_watch[0] if matched_watch else None)
+                               or industry_sector)
         sm_days = _smart_money_days(it['code'])
         decision = _funnel_pattern_decision(it, sm_days)
         classic = _classic_pattern_assessment(it) or {}
         cherry = decision['cherry']
         track = 'reson' if reson else ('cherry' if cherry else 'reserve')
-        sector_link = _funnel_sector_link(it.get('sector'), sel_sectors, watch_sectors,
-                                          flows.get(it.get('sector')), flow_date, it.get('sectorFit'))
+        sector_fit = it.get('sectorFit')
+        if reson and (not sector_fit or sector_fit == '板块中性'):
+            sector_fit = '板块配合✅'
+        sector_link = _funnel_sector_link(primary_link_sector, sel_sectors, watch_sectors,
+                                          flows.get(primary_link_sector), flow_date, sector_fit)
+        concept_core = [x for x in matched_core if x != industry_sector]
+        concept_watch = [x for x in matched_watch if x != industry_sector]
+        if concept_core or concept_watch:
+            sector_link['sectorLinkReason'] += (
+                ('；核心概念=' + '、'.join(concept_core) if concept_core else '')
+                + ('；观察概念=' + '、'.join(concept_watch) if concept_watch else ''))
         # 截断池不得改变既有共振资格、数量或名单；重大排雷是全组硬排除。
         if it['code'] in mine_codes:
             dropped_by_mine.append({'code': it['code'], 'name': it['name'], 'track': track,
@@ -3758,12 +3820,17 @@ def build_funnel(data):
         it.update({'track': track, 'displayGroup': display_group,
                    'smartMoneyPosDays': sm_days, 'reserveReasons': list(reserve_reasons),
                    'observationOrigin': observation_origin,
+                   'conceptSectors': concept_sectors, 'matchedCoreSectors': matched_core,
+                   'matchedWatchSectors': matched_watch, 'resonanceSector': resonance_sector,
+                   'sectorFit': sector_fit,
                    'patternQuality': decision['patternQuality'], 'patternLabel': decision['patternLabel'],
                    'moneyConfirmation': decision['moneyConfirmation'], **classic, **sector_link})
         item_by_code[it['code']] = it
         step3_rows.append({'code': it['code'], 'name': it['name'], 'pattern': it.get('pattern'),
                            'stage': it.get('stage'), 'sector': it.get('sector'),
-                           'sectorFit': it.get('sectorFit') or ('板块配合✅' if reson else '板块未共振'),
+                           'conceptSectors': concept_sectors, 'matchedCoreSectors': matched_core,
+                           'matchedWatchSectors': matched_watch, 'resonanceSector': resonance_sector,
+                           'sectorFit': sector_fit or ('板块配合✅' if reson else '板块未共振'),
                            'pivot': bp.get('pivot'), 'distPct': bp.get('distanceToPivotPct') if bp.get('distanceToPivotPct') is not None else it.get('distMain'),
                            'invalidation': bp.get('invalidation'),
                            'cupStart': bp.get('cupStart'), 'cupEnd': bp.get('cupEnd'),
@@ -3821,7 +3888,7 @@ def build_funnel(data):
     vcp_block['observationItems'] = [item_by_code[r['code']] for r in step3_rows if r['track'] != 'reson']
     vcp_block['droppedByMine'] = dropped_by_mine
     vcp_block['displayPolicy'] = {
-        'resonance': '仅原items中第2步入选板块的形态股；资格、高亮和数量保持原口径；同层按经典度排序',
+        'resonance': '仅原items中所属行业或任一真实概念命中第2步核心的形态股；一股多概念完整保留；资格、高亮和数量保持原口径',
         'observation': 'cherry+reserve；只补回原每组10只上限截断的非共振形态候选，排雷股硬排除',
         'normalCountsUnchanged': True,
         'mineExcludedFromAllAdmissionGroups': True,
@@ -3849,7 +3916,7 @@ def build_funnel(data):
               + (f"；底部反转VCP {bottom_reversal_count}只（只入储备）" if bottom_reversal_count else '')
               + f"；底部资格合格{bottom_eligible}只/待核验{bottom_pending}只"
                 '（不额外计入形态入选，资格合格≠即时买点）')
-    guide3 = ('共振组只含原严格核心板块的原正常名单；观察板块与截断补回候选均不得新增reson。'
+    guide3 = ('共振组只含原正常名单中所属行业或任一真实概念命中第2步核心的个股；一股多概念完整保留；观察板块与截断补回候选均不得新增reson。'
               '非共振精选：strict/low_vol_tight VCP或杯柄需6/10天；无瑕疵平台/底部需完整区间净流入>0且4/10天；无瑕疵旗形需6/10天。'
               'fixed_base仅标固定区间收缩，不升精选；底部反转VCP须三段20%/12%/9%上限内收紧、完整底部资金与估值确认，永远只入储备；日线未严格多头再标瑕疵且不得进入无瑕疵共振。'
               '板块中性/偏弱只影响sectorLink说明，不隐藏形态，也不作为重大排雷。'
@@ -4253,30 +4320,53 @@ def build_mine_watch(pro, trade_date, data):
 
 
 def fetch_sector_watch(pro, trade_date, data):
-    """板块资金观察台：行业资金历史沉淀 → 扫描榜（仅信号板块）+ 底部资金积聚监测。
+    """行业＋大概念双轨积聚；概念故障不拖断既有行业链路。
 
-    数据源全部为 Tushare（moneyflow + daily + stock_basic），每天增量积累历史。
-    任一环节失败保留旧数据，不崩脚本。成功返回 (hist, ind_map, name_map, today_map) 供后续步骤复用。
+    数据源为Tushare真实THS成分、moneyflow与daily；概念首跑回补90日，之后每日增量。
+    成功返回 (hist, ind_map, name_map, today_map) 供ECI、双轴和个股精扫复用。
     """
     try:
-        hist, ind_map, name_map = update_sector_history(pro, trade_date)
+        from bottom_concepts import (ensure_bottom_concept_members,
+                                     build_concept_bottom_watch, merge_bottom_watch)
+        concept_members = None
+        concept_error = None
+        try:
+            concept_members = ensure_bottom_concept_members(pro, trade_date)
+        except Exception as e:
+            concept_error = str(e)[:160]
+            print(f"  Warning: bottom concept members failed (industry continues): {concept_error}")
+        hist, ind_map, name_map = update_sector_history(pro, trade_date, concept_members)
         if len(hist['days']) < 3:
             raise ValueError('sector history empty')
-        today_map = _today_industry_stocks(pro, trade_date, ind_map, name_map)
+        today_map = _today_industry_stocks(pro, trade_date, ind_map, name_map, concept_members)
         scan = build_sector_scan(hist, trade_date, today_map)
         data['sectorScan'] = scan
         n_stocks = sum(len(i.get('stocks', [])) for i in scan['items'])
         print(f"  sectorScan: {len(scan['items'])} signal sectors ({n_stocks} stocks attached)")
         print(f"  summary: {scan['summary']}")
-        bottom = build_bottom_watch(hist, pro, trade_date, today_map)
+        industry_bottom = build_bottom_watch(hist, pro, trade_date, today_map)
+        concept_bottom = build_concept_bottom_watch(
+            hist, pro, trade_date, today_map, _pick_sector_leaders,
+            tiers=BOTTOM_TIERS, min_days=BOTTOM_MIN_DAYS,
+            tier_min_rows=BOTTOM_TIER_MIN_ROWS, pos_ratio=BOTTOM_POS_RATIO,
+            price_pos_max=BOTTOM_PRICE_POS, scale_pct=BOTTOM_SCALE_PCT,
+            leader_groups=BOTTOM_LEADER_SECTORS)
+        if concept_error and not concept_bottom.get('days'):
+            concept_bottom['note'] = f'大概念成分本次更新失败：{concept_error}；行业结果不受影响'
+        bottom = merge_bottom_watch(industry_bottom, concept_bottom,
+                                    len(concept_members or {}))
         update_bottom_freshness(bottom, hist)
         data['bottomWatch'] = bottom
         if bottom.get('note') and not bottom['items']:
             print(f"  bottomWatch: {bottom['note']}")
         else:
             c = bottom.get('counts', {})
-            print(f"  bottomWatch: {len(bottom['items'])} triggered sectors "
-                  f"(🔥双档{c.get('both', 0)} / 30日档{c.get('d30', 0)} / 60日档{c.get('d60', 0)})")
+            by_type = bottom.get('countsByType') or {}
+            industry_count = sum((by_type.get('行业') or {}).values())
+            concept_count = sum((by_type.get('概念') or {}).values())
+            print(f"  bottomWatch: {len(bottom['items'])} triggered groups "
+                  f"(行业{industry_count}/概念{concept_count}) "
+                  f"🔥双档{c.get('both', 0)} / 30日档{c.get('d30', 0)} / 60日档{c.get('d60', 0)}")
             if bottom.get('note'):
                 print(f"  note: {bottom['note']}")
             if bottom.get('summary'):
@@ -11452,45 +11542,45 @@ def fetch_stock_rs(pro, trade_date, data):
 
 
 def update_bottom_freshness(bottom, hist):
-    """B. 积聚新鲜度：bottomWatch 命中板块的首触日+连续命中交易日数（轻量持久化）。
-
-    scripts/cache/bottomwatch_first_seen.json 纳入 workflow 回写；未命中板块记录保留但 streak 归零。
-    """
+    """行业沿用旧记录键；概念使用“概念:名称”独立记录首触日，避免同名串档。"""
     try:
         days = sorted(hist['days'])
         if not days:
             return
         today, prev = days[-1], (days[-2] if len(days) > 1 else days[-1])
         rec = _load_json_cache(VCP_FRESHNESS_PATH, {})
-        hit_sectors = [it['sector'] for it in bottom.get('items', [])]
-        for s, r in rec.items():
-            if s not in hit_sectors:
-                r['streak'] = 0
-        for s in hit_sectors:
-            r = rec.setdefault(s, {'first': today, 'streak': 0, 'last': ''})
-            if r.get('last') == prev or r.get('last') == today:
-                r['streak'] = int(r.get('streak', 0)) + (0 if r['last'] == today else 1)
+        key_of = lambda it: ('概念:' + it['sector']) if it.get('sectorType') == '概念' else it['sector']
+        hit_keys = [key_of(it) for it in bottom.get('items', [])]
+        for key, record in rec.items():
+            if key not in hit_keys:
+                record['streak'] = 0
+        for key in hit_keys:
+            record = rec.setdefault(key, {'first': today, 'streak': 0, 'last': ''})
+            if record.get('last') == prev or record.get('last') == today:
+                record['streak'] = int(record.get('streak', 0)) \
+                    + (0 if record['last'] == today else 1)
             else:
-                r['streak'] = 1
-                r['first'] = today
-            r['last'] = today
+                record['streak'] = 1
+                record['first'] = today
+            record['last'] = today
         _save_json_cache(VCP_FRESHNESS_PATH, rec)
         fmt = lambda dd: f'{dd[4:6]}-{dd[6:]}'
         fresh = []
-        for it in bottom.get('items', []):
-            r = rec.get(it['sector'])
-            if not r:
+        for item in bottom.get('items', []):
+            record = rec.get(key_of(item))
+            if not record:
                 continue
-            it['firstSeen'] = fmt(r['first'])
-            it['streakDays'] = r['streak']
-            fresh.append({'sector': it['sector'], 'firstSeen': fmt(r['first']),
-                          'streakDays': r['streak'],
-                          'stage': ('新进入积聚' if r['streak'] <= 5 else
-                                    ('积聚已久' if r['streak'] > 15 else '积聚跟踪中'))})
+            item['firstSeen'] = fmt(record['first'])
+            item['streakDays'] = record['streak']
+            fresh.append({'sector': item['sector'], 'sectorType': item.get('sectorType') or '行业',
+                          'firstSeen': fmt(record['first']), 'streakDays': record['streak'],
+                          'stage': ('新进入积聚' if record['streak'] <= 5 else
+                                    ('积聚已久' if record['streak'] > 15 else '积聚跟踪中'))})
         bottom['freshness'] = fresh
         if fresh:
             print('  bottomWatch freshness: '
-                  + '、'.join(f"{f['sector']}{f['streakDays']}天({f['stage']})" for f in fresh))
+                  + '、'.join(f"{f['sectorType']}:{f['sector']}{f['streakDays']}天({f['stage']})"
+                               for f in fresh))
     except Exception as e:
         print(f"  Warning: bottom freshness failed: {e}")
 
@@ -11564,11 +11654,7 @@ def build_eci_quadrant(data):
 
 
 def build_actionable_sectors(data):
-    """D. 能投板块短名单（同一块数据三处展示，不重复计算）。
-
-    入选：双确认（bottomWatch任一档∩ECI前10）最优先；其次🔥双档共振、60日档、30日档；
-    否决：资金节奏"拐点·转流出/持续流出" 或 扫描榜"高潮风险"。无入选则如实空名单。
-    """
+    """行业与大概念共用积聚能投短名单；ECI双确认只适用于有L1映射的行业。"""
     try:
         bw = data.get('bottomWatch') or {}
         eci = data.get('eciData') or {}
@@ -11577,14 +11663,17 @@ def build_actionable_sectors(data):
                      if i.get('status') == '高潮风险'}
         eci_sorted = sorted(eci.get('sectors', []), key=lambda s: -s.get('eci', 0))
         top10 = [s['sector'] for s in eci_sorted[:10]]
-        fresh_map = {f['sector']: f for f in bw.get('freshness', [])}
+        fresh_map = {(f.get('sectorType') or '行业', f['sector']): f
+                     for f in bw.get('freshness', [])}
         out, vetoed = [], []
         for it in bw.get('items', []):
-            l1 = SECTOR_TO_L1.get(it['sector'])
+            sector_type = it.get('sectorType') or '行业'
+            is_concept = sector_type == '概念'
+            l1 = it['sector'] if is_concept else SECTOR_TO_L1.get(it['sector'])
             if not l1:
                 continue
-            reasons = []
-            if it.get('dualConfirm'):
+            reasons = ['大概念真实成分聚合'] if is_concept else []
+            if it.get('dualConfirm') and not is_concept:
                 rank = top10.index(l1) + 1 if l1 in top10 else None
                 reasons.append(f"双确认（资金积聚+ECI预期前10{('第' + str(rank) + '名') if rank else ''}）")
             if it.get('both'):
@@ -11593,18 +11682,19 @@ def build_actionable_sectors(data):
                 reasons.append('60日档长期吸筹')
             elif it.get('hit30'):
                 reasons.append('30日档较新积聚')
-            f = fresh_map.get(it['sector'])
+            f = fresh_map.get((sector_type, it['sector']))
             if f:
                 reasons.append(f"积聚{f['streakDays']}天（{f['stage']}）")
-            fr = flows.get(it['sector'])
+            fr = None if is_concept else flows.get(it['sector'])
             if fr:
                 reasons.append(f"资金节奏：{fr['tag']}（近5日{fr['net5']:+.1f}亿）")
             veto = None
             if fr and fr['tag'] in ('拐点·转流出', '持续流出'):
                 veto = f"资金节奏{fr['tag']}"
-            if it['sector'] in scan_veto:
+            if not is_concept and it['sector'] in scan_veto:
                 veto = '扫描榜高潮风险'
-            entry = {'sector': l1, 'subSector': it['sector'], 'reasons': reasons,
+            entry = {'sector': l1, 'subSector': it['sector'], 'sectorType': sector_type,
+                     'reasons': reasons,
                      'priority': 1 if it.get('dualConfirm') else (2 if it.get('both') else 3),
                      'pricePosition': it.get('pricePosition'),
                      'firstSeen': it.get('firstSeen'), 'streakDays': it.get('streakDays')}
@@ -11616,8 +11706,8 @@ def build_actionable_sectors(data):
             'items': out[:8],
             'vetoed': [{'sector': v['sector'], 'subSector': v['subSector'], 'veto': v['veto']}
                        for v in vetoed[:5]],
-            'note': '入选=双确认/双档共振/60日档/30日档；否决=资金节奏拐点·转流出或持续流出、扫描榜高潮风险；'
-                    '仅基于底部积聚命中板块，无命中则空名单',
+            'note': '行业/大概念均按30日、60日积聚入选；行业可叠加ECI双确认及原否决规则；'
+                    '概念使用真实成分聚合，不套用行业ECI或行业资金节奏，无命中则空名单',
         }
         print(f"  actionableSectors: {len(out)} 入选, {len(vetoed)} 否决"
               f"({[o['sector'] for o in out[:5]]})")

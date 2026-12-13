@@ -148,7 +148,7 @@ function sectorConclusion(data: any, step: any) {
   const green = (data.vcpWatch?.items || []).filter((r: any) => r.signal === '🟢');
   const cups = data.vcpWatch?.cupItems || [];
   const parts = [
-    `核心${rows.length}${rows.length > 0 ? `：${shortNames(rows.map((r: any) => sectorRef(r.sector)))}` : ''}`,
+    `核心${rows.length}${rows.length > 0 ? `：${shortNames(rows.map((r: any) => `${r.sectorType === '概念' ? '[概念]' : ''}${sectorRef(r.sector)}`))}` : ''}`,
     `观察${observations.length}（不升级核心共振）`,
     green.length > 0 ? `VCP强共振：${shortNames(green.map((r: any) => sectorRef(r.name)))}` : '',
     cups.length > 0
