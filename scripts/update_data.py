@@ -6438,7 +6438,8 @@ VCP_FRESHNESS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 VCP_POOL_INDICES = ['000016.SH', '000905.SH', '000300.SH', '000688.SH', '399673.SZ', '000852.SH']
 # 上证50∪中证500∪沪深300∪科创50∪创业板50∪中证1000（2026-10-01 用户口径恢复中证1000，六指数池；
 # 2026-09-27 口径曾去掉中证1000、加入科创50/创业板50）。周五刷新调用 5→6 次。
-VCP_MIN_MV = 2_500_000                    # 全池总市值下限 250 亿（daily_basic total_mv，万元）
+VCP_MIN_MV = 2_500_000                    # 高股息旧规则总市值下限 250 亿（daily_basic total_mv，万元）
+VCP_FORM_MIN_MV = 1_800_000               # 个股形态精扫总市值下限 180 亿（2026-12-15 用户放宽）
 VCP_DAILY_WIN, VCP_DAILY_K = 60, 2      # 日线级：近60交易日窗口，摆动高点±2日确认
 VCP_WEEK_WIN, VCP_WEEK_K = 40, 1        # 周线级：近40周窗口，摆动高点±1周确认
 VCP_MIN_CONTRACTIONS = 2                # 最少收缩次数（递减即达标）
@@ -6919,7 +6920,7 @@ def apply_futures_spot_water(data):
 def ensure_index_members(pro, trade_date):
     """上证50∪中证500∪沪深300∪科创50∪创业板50∪中证1000 成分股池：index_weight 取最新月度权重，每周五刷新。
 
-    刷新时一并取 daily_basic 总市值快照（1 次调用），供全池 ≥250 亿市值过滤。
+    刷新时一并取 daily_basic 总市值快照（1 次调用），供个股形态精扫全池 ≥180 亿市值过滤。
     （2026-10-01 恢复中证1000 六指数池，周五刷新 5→6 次调用；
     缓存键不匹配时立即强制刷新，不必等周五。）
     """
@@ -10538,11 +10539,11 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
             pool_raw.update(v)
         if not pool_raw:
             raise ValueError('index members pool empty')
-        # 全池总市值 ≥250 亿过滤（daily_basic total_mv，万元；快照随周五成分刷新更新）
+        # 个股形态精扫：全池总市值 ≥180 亿（daily_basic total_mv，万元；快照随周五成分刷新更新）
         mv = mc.get('mv') or {}
         if mv:
-            pool = {c2 for c2 in pool_raw if mv.get(c2, 0) >= VCP_MIN_MV}
-            print(f'  vcpStocks pool: {len(pool_raw)} raw → {len(pool)} after ≥250亿 mv filter '
+            pool = {c2 for c2 in pool_raw if mv.get(c2, 0) >= VCP_FORM_MIN_MV}
+            print(f'  vcpStocks pool: {len(pool_raw)} raw → {len(pool)} after ≥180亿 mv filter '
                   f'(mv snapshot {mc.get("mvDate")})')
         else:
             pool = pool_raw
@@ -10566,7 +10567,7 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                 if l['code'] in pool:
                     targets.setdefault(l['code'], {'sector': r['name'], 'star': False, 'inPool': True})
         # ── 指数成分全覆盖（2026-10-01 晚 用户指令：精扫池=沪深300+中证500+上证50(中证50)+
-        #    创业板50+科创50+中证1000 全部成分 ∩≥250亿，修复"池内形态达标的非观察股扫不到"
+        #    创业板50+科创50+中证1000 全部成分 ∩≥180亿（2026-12-15 由250亿放宽），修复"池内形态达标的非观察股扫不到"
         #    ——伊利股份类；观察股★不受池限照旧。失败降级回龙头口径并标注，绝不断流）──
         scan_scope = '指数成分全覆盖'
         try:
@@ -11094,7 +11095,7 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
             'droppedByPatternEvidenceCount': len(dropped_pattern_evidence),
             'recentDailyGapRepair': gap_report,
             'scanScope': scan_scope,
-            'note': f'池=沪深300∪中证500∪上证50(中证50)∪创业板50∪科创50∪中证1000 成分全覆盖（index_weight周五刷新）∩总市值≥250亿（daily_basic口径，随成分周更）；精扫=池内全部成分股+持仓观察股(★点名纳入,不受池限)（2026-10-01晚用户指令：由"积聚/信号板块龙头"扩为指数成分全覆盖，当前口径={scan_scope}）；'
+            'note': f'池=沪深300∪中证500∪上证50(中证50)∪创业板50∪科创50∪中证1000 成分全覆盖（index_weight周五刷新）∩总市值≥180亿（daily_basic口径，随成分周更；2026-12-15由250亿放宽，仅个股形态精扫，高股息规则不变）；精扫=池内全部成分股+持仓观察股(★点名纳入,不受池限)（2026-10-01晚用户指令：由"积聚/信号板块龙头"扩为指数成分全覆盖，当前口径={scan_scope}）；'
                     '近期日线缺口修复=每晚一次trade_cal获取最近20个真实开市日，本地比对后仅对缺日股票调用daily回补，按日期合并去重；失败保留旧数据并写入recentDailyGapRepair.pending，不以其它来源冒充生产修复；'
                     '形态口径（任务112统一平台/底部证据门，保留任务97周MA状态门）：'
                     '全部形态先查最近已完成周MA150/200：MA150<MA200为明确空头，直接从形态精扫及漏斗第3步剔除，不再作为fuzzy瑕疵展示；MA150=MA200不被本门硬删，仍按原周MA未多头fuzzy；MA150>MA200不因此误杀；不足200根完成周或均线缺失不伪造MA安全通过，沿用各形态原有数据审慎门（杯柄仍拒绝不足）；本门不看价格与均线关系、不新增MA50条件，既有周BOLL深度回踩包容与有效破位门不变；'
