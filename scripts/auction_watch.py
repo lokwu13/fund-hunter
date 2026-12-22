@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """集合竞价深蹲监测：东财 trends2，9:15–9:25 匹配价相对昨收严格 < -5%。
 
-只统计和展示，不改变漏斗资格。连续低于阈值的一轮下压合并为一次；缓存保留
-原始价格点，多次云端快照按时间戳去重合并。缺少完整竞价覆盖时不得把缺失当 0。
+只统计和展示，不改变漏斗资格。曾破-5%且9:25修复至>=-1%时当天记1次，
+当天多次击穿不重复计；连续纳入观察期间逐日累计，离开后重新纳入重新累计。
+缓存保留原始价格点，多次云端快照按时间戳去重合并；缺完整覆盖不判定当日。
 """
 from __future__ import annotations
 
@@ -97,26 +98,7 @@ def parse_auction_records(payload: dict[str, Any], trade_date: str) -> tuple[lis
 def summarize_records(records: list[dict[str, Any]], pre_close: float | None = None) -> dict[str, Any]:
     ordered = sorted({str(r['time']): r for r in records if r.get('time') and r.get('pct') is not None}.values(),
                      key=lambda r: str(r['time']))
-    dip_count = 0
-    dip_point_count = 0
-    in_dip = False
-    episodes: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
-    for rec in ordered:
-        pct = float(rec['pct'])
-        is_dip = pct < -5.0  # 恰好 -5% 不算。
-        if is_dip:
-            dip_point_count += 1
-            if not in_dip:
-                dip_count += 1
-                current = {'startTime': rec['time'], 'endTime': rec['time'], 'minPct': pct, 'minTime': rec['time']}
-                episodes.append(current)
-            elif current is not None:
-                current['endTime'] = rec['time']
-                if pct < current['minPct']:
-                    current['minPct'] = pct
-                    current['minTime'] = rec['time']
-        in_dip = is_dip
+    dip_points = [r for r in ordered if float(r['pct']) < -5.0]  # 恰好 -5% 不算。
     min_rec = min(ordered, key=lambda r: float(r['pct']), default=None)
     last_rec = ordered[-1] if ordered else None
     min_pct = float(min_rec['pct']) if min_rec else None
@@ -125,13 +107,18 @@ def summarize_records(records: list[dict[str, Any]], pre_close: float | None = N
     last_time = str(last_rec['time'])[11:16] if last_rec else None
     expected_minutes = {f'09:{minute:02d}' for minute in range(15, 26)}
     observed_minutes = {str(r['time'])[11:16] for r in ordered}
-    # 只有11个分钟点全部齐全才算完整；中间缺点同样不能声称0次/准确次数。
     full = observed_minutes == expected_minutes
     status = 'full' if full else ('partial' if ordered else 'missing')
+    # “接近平盘”量化为9:25最后匹配价>=-1%；红盘自然包含。每天最多记1次。
+    ever_below = bool(dip_points) if ordered else None
+    recovered = bool(last_pct is not None and last_pct >= -1.0) if ordered else None
+    day_hit = bool(ever_below and recovered) if full else None
     return {
         'coverageStatus': status,
-        'dipCount': dip_count if ordered else None,
-        'dipPointCount': dip_point_count,
+        'dayHit': day_hit,
+        'everBelowMinus5': ever_below,
+        'recoveredNearFlat': recovered,
+        'dipPointCount': len(dip_points),
         'minPct': round(min_pct, 2) if min_pct is not None else None,
         'minTime': str(min_rec['time'])[11:16] if min_rec else None,
         'lastPct': round(last_pct, 2) if last_pct is not None else None,
@@ -140,7 +127,6 @@ def summarize_records(records: list[dict[str, Any]], pre_close: float | None = N
         'lastTime': last_time,
         'pointCount': len(ordered),
         'preClose': pre_close,
-        'episodes': episodes,
     }
 
 
@@ -181,6 +167,12 @@ def merge_fetch(cache: dict[str, Any], trade_date: str, targets: dict[str, dict[
     days = cache.setdefault('days', {})
     day = days.setdefault(trade_date, {'items': {}, 'final': False})
     items = day.setdefault('items', {})
+    prior_dates = [d for d in sorted(days) if d < trade_date and
+                   ((days[d].get('items') or {}) or days[d].get('membershipCodes'))]
+    previous = days[prior_dates[-1]] if prior_dates else {}
+    previous_items = previous.get('items') or {}
+    raw_membership = previous.get('membershipCodes')
+    previous_membership = set(previous_items.keys() if raw_membership is None else raw_membership)
     for result in fetched:
         code = result['code']
         old = items.get(code) or {}
@@ -189,6 +181,9 @@ def merge_fetch(cache: dict[str, Any], trade_date: str, targets: dict[str, dict[
         records = [merged[k] for k in sorted(merged)]
         pre_close = result.get('preClose') or old.get('preClose')
         summary = summarize_records(records, pre_close)
+        prior_count = int((previous_items.get(code) or {}).get('cumulativeCount') or 0) \
+            if code in previous_membership else 0
+        summary['cumulativeCount'] = prior_count + (1 if summary.get('dayHit') is True else 0)
         summary.update({
             'code': code,
             'name': (targets.get(code) or {}).get('name') or old.get('name') or _code6(code),
@@ -202,6 +197,7 @@ def merge_fetch(cache: dict[str, Any], trade_date: str, targets: dict[str, dict[
     statuses = [(items.get(code) or {}).get('coverageStatus') for code in targets]
     day['fullCount'] = statuses.count('full')
     day['targetCount'] = len(targets)
+    day['membershipCodes'] = sorted(targets)
     day['final'] = bool(targets and all(s == 'full' for s in statuses))
     if now.time() >= clock_time(9, 35) and any(s in ('full', 'partial') for s in statuses):
         day['final'] = True  # 最后一次备份仍缺覆盖时封账，但保留 partial/missing，绝不填0。
@@ -222,6 +218,7 @@ def collect(data_path: Path = DATA_PATH, cache_path: Path = CACHE_PATH, once: bo
     if day.get('final'):
         print(f'竞价监测 {trade_date} 已封账，跳过。')
         enrich_fund_data(data, cache, trade_date)
+        save_cache(cache, cache_path)
         _save_data(data, data_path)
         return day
     if not targets:
@@ -238,8 +235,8 @@ def collect(data_path: Path = DATA_PATH, cache_path: Path = CACHE_PATH, once: bo
         day = merge_fetch(cache, trade_date, targets, fetched, now)
         has_records = any((item.get('records') or []) for item in (day.get('items') or {}).values())
         if has_records:
-            save_cache(cache, cache_path)
             enrich_fund_data(data, cache, trade_date)
+            save_cache(cache, cache_path)
             _save_data(data, data_path)
         else:
             # 节假日/接口尚未给出竞价：不落一份“全缺失”脏数据，也不产生无意义提交。
@@ -258,13 +255,15 @@ def _public_item(item: dict[str, Any] | None, code: str, name: str, trade_date: 
         'code': code, 'name': source.get('name') or name,
         'tradeDate': source.get('tradeDate') or f'{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:]}',
         'coverageStatus': source.get('coverageStatus') or 'missing',
-        'dipCount': source.get('dipCount'),
+        'dayHit': source.get('dayHit'),
+        'cumulativeCount': int(source.get('cumulativeCount') or 0),
+        'everBelowMinus5': source.get('everBelowMinus5'),
+        'recoveredNearFlat': source.get('recoveredNearFlat'),
         'dipPointCount': source.get('dipPointCount', 0),
         'minPct': source.get('minPct'), 'minTime': source.get('minTime'),
         'lastPct': source.get('lastPct'), 'repairPct': source.get('repairPct'),
         'firstTime': source.get('firstTime'), 'lastTime': source.get('lastTime'),
         'pointCount': source.get('pointCount', 0),
-        'episodes': copy.deepcopy(source.get('episodes') or []),
         'source': SOURCE, 'error': source.get('error') or ('当日未完整监测' if source.get('coverageStatus') != 'full' else None),
     }
 
@@ -275,6 +274,10 @@ def enrich_fund_data(data: dict[str, Any], cache: dict[str, Any], trade_date: st
     day = (cache.get('days') or {}).get(td) or {}
     cached_items = day.get('items') or {}
     targets = target_stocks(data)
+    if day:
+        # 晚间最终名单也写回缓存：离开后重新纳入时，从前一观察周期重新累计。
+        day['membershipCodes'] = sorted(targets)
+        day['membershipUpdatedAt'] = datetime.now(TZ).isoformat(timespec='seconds')
     public = {code: _public_item(cached_items.get(code), code, meta['name'], td) for code, meta in targets.items()}
     for stock in data.get('stocks') or []:
         code = str(stock.get('code') or '')
@@ -290,16 +293,17 @@ def enrich_fund_data(data: dict[str, Any], cache: dict[str, Any], trade_date: st
                     row['auctionWatch'] = copy.deepcopy(public[code])
     statuses = [v['coverageStatus'] for v in public.values()]
     data['auctionWatch'] = {
-        'version': 1,
+        'version': 2,
         'tradeDate': f'{td[:4]}-{td[4:6]}-{td[6:]}',
         'status': 'ok' if public and all(s == 'full' for s in statuses) else ('partial' if any(s in ('full', 'partial') for s in statuses) else 'missing'),
         'targetCount': len(public), 'fullCount': statuses.count('full'),
         'partialCount': statuses.count('partial'), 'missingCount': statuses.count('missing'),
-        'eventCount': sum(1 for v in public.values() if v['coverageStatus'] == 'full' and (v['dipCount'] or 0) > 0),
+        'eventCount': sum(1 for v in public.values() if v['dayHit'] is True),
+        'cumulativeEventCount': sum(v['cumulativeCount'] for v in public.values()),
         'final': bool(day.get('final')), 'updatedAt': day.get('updatedAt'),
         'source': SOURCE,
-        'rule': '9:15–9:25匹配价相对昨收严格<-5%；连续一轮下压合并1次；修复幅度=竞价末值−最深跌幅（百分点）。仅展示，不影响选股、共振或排雷。',
-        'note': '首次真实竞价字段验收前为待验证口径；缺覆盖显示未完整监测，不当作0次。',
+        'rule': '每个完整监测交易日最多记1次：9:15–9:25曾严格<-5%，且9:25最后匹配价>=-1%（接近平盘或红盘）。当日无论击穿多少次都只记1次；连续纳入第3步或我的个股期间逐日累计，两处均离开后重新纳入则从0重新累计。仅展示，不影响选股、共振或排雷。',
+        'note': '完整11分钟点才判定当日是否记1；缺覆盖保留历史累计但不判定当日，不把缺失当0。首次真实竞价字段仍待验收。',
     }
     return data
 

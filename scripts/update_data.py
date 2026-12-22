@@ -13048,8 +13048,10 @@ def main():
 
     # ── 集合竞价深蹲统计：读取早间云端缓存；失败不拖断晚间主更新 ──
     try:
-        from auction_watch import enrich_fund_data, load_cache
-        enrich_fund_data(data, load_cache())
+        from auction_watch import enrich_fund_data, load_cache, save_cache
+        auction_cache = load_cache()
+        enrich_fund_data(data, auction_cache)
+        save_cache(auction_cache)  # 保存晚间最终名单，离开后才真正结束连续累计周期。
     except Exception as e:
         print(f"  Warning: auctionWatch enrichment failed: {e}")
 

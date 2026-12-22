@@ -87,14 +87,14 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
   const auctionBadge = (aw?: import('@/hooks/useFundData').AuctionWatchItem | null) => {
     if (!aw) return null;
     const detail = aw.coverageStatus === 'full'
-      ? `9:15–9:25完整监测；连续低于-5%的一轮下压合并1次。最深${aw.minPct ?? '—'}%（${aw.minTime || '—'}），竞价末${aw.lastPct ?? '—'}%，自最深修复${aw.repairPct ?? '—'}个百分点；仅展示，不影响选股/排雷。`
-      : `竞价覆盖${aw.firstTime || '—'}～${aw.lastTime || '—'}，不是完整9:15–9:25，不能把缺数据当0次。${aw.error || ''}`;
-    if (aw.coverageStatus !== 'full' || aw.dipCount == null) {
-      return <Badge variant="outline" className="text-[9px] h-4 px-1 border-slate-200 text-slate-400" title={detail}>竞价未完整监测</Badge>;
+      ? `今日${aw.dayHit ? '记1次' : '不记次'}；曾破-5%=${aw.everBelowMinus5 ? '是' : '否'}，9:25修复至>=-1%=${aw.recoveredNearFlat ? '是' : '否'}。最深${aw.minPct ?? '—'}%（${aw.minTime || '—'}），竞价末${aw.lastPct ?? '—'}%，修复${aw.repairPct ?? '—'}个百分点。当天多次击穿也只记1次；连续纳入期间累计${aw.cumulativeCount}天，离开两处名单后重新纳入从0开始。`
+      : `今日竞价覆盖不完整，不判定是否记1；历史累计${aw.cumulativeCount}天保留。覆盖${aw.firstTime || '—'}～${aw.lastTime || '—'}。${aw.error || ''}`;
+    if (aw.coverageStatus !== 'full' || aw.dayHit == null) {
+      return <Badge variant="outline" className="text-[9px] h-4 px-1 border-slate-200 text-slate-400" title={detail}>竞价未完整·累计{aw.cumulativeCount}天</Badge>;
     }
     return (
-      <Badge className={`text-[9px] h-4 px-1 border-0 ${aw.dipCount > 0 ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-500'}`} title={detail}>
-        {aw.dipCount > 0 ? `⚠竞价深蹲${aw.dipCount}次` : '竞价0次'}
+      <Badge className={`text-[9px] h-4 px-1 border-0 ${aw.dayHit ? 'bg-orange-500 text-white' : aw.cumulativeCount > 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'}`} title={detail}>
+        {aw.dayHit ? `⚠今日+1·累计${aw.cumulativeCount}天` : `竞价累计${aw.cumulativeCount}天`}
       </Badge>
     );
   };
@@ -717,7 +717,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
           </p>
           {data.auctionWatch && (
             <p className="text-[10px] text-slate-400 -mt-2 mb-3" title={data.auctionWatch.rule}>
-              竞价深蹲 {data.auctionWatch.tradeDate}：完整覆盖 {data.auctionWatch.fullCount}/{data.auctionWatch.targetCount}，触发 {data.auctionWatch.eventCount} 只；连续下压合并计次，不影响入围与排雷。
+              竞价深蹲 {data.auctionWatch.tradeDate}：完整覆盖 {data.auctionWatch.fullCount}/{data.auctionWatch.targetCount}，今日记1共 {data.auctionWatch.eventCount} 只；每天最多记1，连续纳入期间按天累计，不影响入围与排雷。
             </p>
           )}
           {holdStocks.length > 0 && (

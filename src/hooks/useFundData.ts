@@ -28,8 +28,12 @@ export interface AuctionWatchItem {
   name: string;
   tradeDate: string;
   coverageStatus: 'full' | 'partial' | 'missing';
-  /** 仅 full 可把0解释为完整监测无事件；partial/missing 为 null。 */
-  dipCount: number | null;
+  /** 当日曾破-5%且9:25修复至>=-1%才记1；每天最多1次，非完整覆盖为null。 */
+  dayHit: boolean | null;
+  /** 连续纳入第3步或我的个股期间的达标日累计；离开两处后重新纳入则从0开始。 */
+  cumulativeCount: number;
+  everBelowMinus5: boolean | null;
+  recoveredNearFlat: boolean | null;
   dipPointCount: number;
   minPct: number | null;
   minTime: string | null;
@@ -39,7 +43,6 @@ export interface AuctionWatchItem {
   firstTime: string | null;
   lastTime: string | null;
   pointCount: number;
-  episodes: Array<{ startTime: string; endTime: string; minPct: number; minTime: string }>;
   source: string;
   error?: string | null;
 }
@@ -392,7 +395,7 @@ export interface FundData {
   }>;
   stocks: StockItem[];
   auctionWatch?: {
-    version: 1;
+    version: 2;
     tradeDate: string;
     status: 'ok' | 'partial' | 'missing';
     targetCount: number;
@@ -400,6 +403,7 @@ export interface FundData {
     partialCount: number;
     missingCount: number;
     eventCount: number;
+    cumulativeEventCount: number;
     final: boolean;
     updatedAt?: string | null;
     source: string;
