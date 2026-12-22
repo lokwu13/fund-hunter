@@ -1,0 +1,47 @@
+name: Auction Dip Watch
+
+on:
+  # 北京时间 09:16 主任务轮询至 09:26；09:27/09:37 为 GitHub 延迟或漏派备份。
+  # 完整覆盖后缓存 final=true，后续备份无请求、无提交；节假日无当日记录也不伪造0次。
+  schedule:
+    - cron: '16 1 * * 1-5'
+    - cron: '27 1 * * 1-5'
+    - cron: '37 1 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auction-watch
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: 集合竞价深蹲统计
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install requests
+        run: pip install requests
+      - name: Collect and merge auction snapshots
+        run: python scripts/auction_watch.py
+      - name: Commit data and cache
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/cache/auction_watch.json public/fund_data.json src/data/fund_data.json
+          if git diff --cached --quiet; then
+            echo "No auction changes to commit"
+          else
+            git commit -m "data: 集合竞价深蹲统计 $(TZ=Asia/Shanghai date +'%Y-%m-%d')"
+            git pull --rebase origin main || true
+            git push
+          fi
+      # 上述 push 自动触发 Daily Update Fund Data 的 push 构建部署，不重复部署 Pages。

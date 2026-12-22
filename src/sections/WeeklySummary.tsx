@@ -84,6 +84,21 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
     );
   };
 
+  const auctionBadge = (aw?: import('@/hooks/useFundData').AuctionWatchItem | null) => {
+    if (!aw) return null;
+    const detail = aw.coverageStatus === 'full'
+      ? `9:15–9:25完整监测；连续低于-5%的一轮下压合并1次。最深${aw.minPct ?? '—'}%（${aw.minTime || '—'}），竞价末${aw.lastPct ?? '—'}%，自最深修复${aw.repairPct ?? '—'}个百分点；仅展示，不影响选股/排雷。`
+      : `竞价覆盖${aw.firstTime || '—'}～${aw.lastTime || '—'}，不是完整9:15–9:25，不能把缺数据当0次。${aw.error || ''}`;
+    if (aw.coverageStatus !== 'full' || aw.dipCount == null) {
+      return <Badge variant="outline" className="text-[9px] h-4 px-1 border-slate-200 text-slate-400" title={detail}>竞价未完整监测</Badge>;
+    }
+    return (
+      <Badge className={`text-[9px] h-4 px-1 border-0 ${aw.dipCount > 0 ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-500'}`} title={detail}>
+        {aw.dipCount > 0 ? `⚠竞价深蹲${aw.dipCount}次` : '竞价0次'}
+      </Badge>
+    );
+  };
+
   const pctClass = (v?: number) =>
     (v ?? 0) >= 0 ? 'text-red-500' : 'text-green-500';
   const fmtPct = (v?: number) => `${(v ?? 0) >= 0 ? '+' : ''}${(v ?? 0).toFixed(2)}%`;
@@ -520,6 +535,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                               <Badge variant="outline" className={`text-[9px] h-4 px-1 ${r.sectorLinkTier === 'core' ? 'border-violet-200 text-violet-700' : r.sectorLinkTier === 'watch' ? 'border-sky-200 text-sky-700' : r.sectorLinkTier === 'weak' ? 'border-amber-200 text-amber-700' : 'border-slate-200 text-slate-500'}`} title={r.sectorLinkReason}>
                                 {r.sectorLinkLabel || '板块联动'}·{r.resonanceSector || r.sector || '—'}
                               </Badge>
+                              {auctionBadge(r.auctionWatch)}
                               {r.entryTier === 'fuzzy' && <Badge className="text-[9px] h-4 px-1 border-0 bg-amber-500 text-white">瑕疵沉底</Badge>}
                             </div>
                             {r.patternEvidence && (
@@ -585,6 +601,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                         <span className="text-xs font-semibold text-slate-800">{w.name}</span>
                                         <Badge className="text-[9px] h-4 px-1 border-0 bg-teal-600 text-white">底部形态观察</Badge>
                                         <Badge className={`text-[9px] h-4 px-1 border-0 ${w.formalAdmission ? 'bg-emerald-600 text-white' : w.qualificationStatus === 'pending' ? 'bg-slate-500 text-white' : 'bg-amber-500 text-white'}`}>{w.qualificationLabel}</Badge>
+                                        {auctionBadge(w.auctionWatch)}
                                       </div>
                                       <p className="mt-1 text-[10px] text-slate-600">{patternEvidenceText(w.patternEvidence)}</p>
                                       <p className="mt-0.5 text-[10px] font-semibold text-amber-700">正式资格：{w.formalAdmission ? '通过' : '未通过'}；{(w.patternReasons || []).join('；')}</p>
@@ -698,6 +715,11 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
             南微、心脉、中免、上海机场固定；其余按第3步形态＋第4步排雷每日进出，累计5日常驻规则已废止。
             当前固定 {myStocks.filter((s) => s.membership === 'fixed').length} 只，漏斗动态 {myStocks.filter((s) => s.membership === 'funnel').length} 只。
           </p>
+          {data.auctionWatch && (
+            <p className="text-[10px] text-slate-400 -mt-2 mb-3" title={data.auctionWatch.rule}>
+              竞价深蹲 {data.auctionWatch.tradeDate}：完整覆盖 {data.auctionWatch.fullCount}/{data.auctionWatch.targetCount}，触发 {data.auctionWatch.eventCount} 只；连续下压合并计次，不影响入围与排雷。
+            </p>
+          )}
           {holdStocks.length > 0 && (
             <div className="mb-3">
               <p className="text-xs font-semibold text-slate-500 mb-1.5 flex items-center gap-1">
@@ -726,8 +748,11 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                         <span className={`text-xs font-semibold ${s.pctChg == null ? 'text-slate-400' : pctClass(s.pctChg)}`}>{s.pctChg == null ? '—' : fmtPct(s.pctChg)}</span>
                       </div>
                     </div>
-                    {marginBadge(s.code)}
-                    {rsBadge(s.code)}
+                    <div className="mt-1 flex items-center gap-1 flex-wrap">
+                      {auctionBadge(s.auctionWatch)}
+                      {marginBadge(s.code)}
+                      {rsBadge(s.code)}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -761,8 +786,11 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                         <span className={`text-xs font-semibold ${s.pctChg == null ? 'text-slate-400' : pctClass(s.pctChg)}`}>{s.pctChg == null ? '—' : fmtPct(s.pctChg)}</span>
                       </div>
                     </div>
-                    {marginBadge(s.code)}
-                    {rsBadge(s.code)}
+                    <div className="mt-1 flex items-center gap-1 flex-wrap">
+                      {auctionBadge(s.auctionWatch)}
+                      {marginBadge(s.code)}
+                      {rsBadge(s.code)}
+                    </div>
                   </div>
                 ))}
               </div>

@@ -23,6 +23,27 @@ export interface RatingChange {
   institution: string;
 }
 
+export interface AuctionWatchItem {
+  code: string;
+  name: string;
+  tradeDate: string;
+  coverageStatus: 'full' | 'partial' | 'missing';
+  /** 仅 full 可把0解释为完整监测无事件；partial/missing 为 null。 */
+  dipCount: number | null;
+  dipPointCount: number;
+  minPct: number | null;
+  minTime: string | null;
+  lastPct: number | null;
+  /** 竞价末值相对最深跌幅修复的百分点，不是收益率。 */
+  repairPct: number | null;
+  firstTime: string | null;
+  lastTime: string | null;
+  pointCount: number;
+  episodes: Array<{ startTime: string; endTime: string; minPct: number; minTime: string }>;
+  source: string;
+  error?: string | null;
+}
+
 export interface StockItem {
   name: string;
   code: string;
@@ -44,6 +65,7 @@ export interface StockItem {
   quoteDate?: string | null;
   /** 第3步历史累计，仅用于复盘，不再代表常驻资格。 */
   auto?: { source: string; days: number; since: string } | null;
+  auctionWatch?: AuctionWatchItem | null;
 }
 
 export interface MyETFItem {
@@ -369,6 +391,21 @@ export interface FundData {
     isAnomaly?: boolean;
   }>;
   stocks: StockItem[];
+  auctionWatch?: {
+    version: 1;
+    tradeDate: string;
+    status: 'ok' | 'partial' | 'missing';
+    targetCount: number;
+    fullCount: number;
+    partialCount: number;
+    missingCount: number;
+    eventCount: number;
+    final: boolean;
+    updatedAt?: string | null;
+    source: string;
+    rule: string;
+    note: string;
+  };
   stockMembership?: {
     tradeDate: string;
     fixedCodes: string[];

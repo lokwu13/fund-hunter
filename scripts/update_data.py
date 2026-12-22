@@ -13046,6 +13046,13 @@ def main():
     else:
         data['marketStatus'] = f"数据至 {actual_date[5:7]}月{actual_date[8:10]}日 收盘"
 
+    # ── 集合竞价深蹲统计：读取早间云端缓存；失败不拖断晚间主更新 ──
+    try:
+        from auction_watch import enrich_fund_data, load_cache
+        enrich_fund_data(data, load_cache())
+    except Exception as e:
+        print(f"  Warning: auctionWatch enrichment failed: {e}")
+
     # ── Save ──
     print(f"\n[Saving] {OUTPUT_PATH}")
     os.makedirs(os.path.dirname(OUTPUT_PATH), exist_ok=True)
