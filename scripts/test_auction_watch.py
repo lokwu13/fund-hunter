@@ -9,9 +9,13 @@ def rec(minute, pct):
     return {'time': f'2026-12-23 09:{minute:02d}', 'price': 100 * (1 + pct / 100), 'pct': pct}
 
 
+def series(moves):
+    return [rec(minute, moves.get(minute, 0)) for minute in range(15, 26)]
+
+
 class AuctionWatchTest(unittest.TestCase):
     def test_continuous_dip_is_one_episode_and_exact_minus_five_is_not_dip(self):
-        rows = [rec(15, 0), rec(16, -5), rec(17, -5.01), rec(18, -8), rec(19, -6), rec(25, 0)]
+        rows = series({16: -5, 17: -5.01, 18: -8, 19: -6})
         result = summarize_records(rows, 100)
         self.assertEqual(result['coverageStatus'], 'full')
         self.assertEqual(result['dipCount'], 1)
@@ -20,7 +24,7 @@ class AuctionWatchTest(unittest.TestCase):
         self.assertEqual(result['minTime'], '09:18')
 
     def test_two_separate_dips_and_recovery(self):
-        rows = [rec(15, 0), rec(16, -6), rec(17, -4), rec(20, -9), rec(21, -8), rec(22, -4), rec(25, 0)]
+        rows = series({16: -6, 17: -4, 20: -9, 21: -8, 22: -4})
         result = summarize_records(rows, 100)
         self.assertEqual(result['dipCount'], 2)
         self.assertEqual(result['minPct'], -9)
@@ -35,6 +39,12 @@ class AuctionWatchTest(unittest.TestCase):
         self.assertIsNone(result['dipCount'])
         partial = summarize_records([rec(20, -9), rec(21, 0)], 100)
         self.assertEqual(partial['coverageStatus'], 'partial')
+        gap = series({20: -9})
+        gap = [r for r in gap if r['time'] != '2026-12-23 09:18']
+        gapped = summarize_records(gap, 100)
+        self.assertEqual(gapped['coverageStatus'], 'partial')
+        self.assertEqual(gapped['firstTime'], '09:15')
+        self.assertEqual(gapped['lastTime'], '09:25')
 
     def test_parse_uses_f53_and_excludes_regular_session(self):
         payload = {'data': {'preClose': 100, 'trends': [

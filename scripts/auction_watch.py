@@ -123,7 +123,10 @@ def summarize_records(records: list[dict[str, Any]], pre_close: float | None = N
     last_pct = float(last_rec['pct']) if last_rec else None
     first_time = str(ordered[0]['time'])[11:16] if ordered else None
     last_time = str(last_rec['time'])[11:16] if last_rec else None
-    full = bool(ordered and first_time == '09:15' and last_time == '09:25')
+    expected_minutes = {f'09:{minute:02d}' for minute in range(15, 26)}
+    observed_minutes = {str(r['time'])[11:16] for r in ordered}
+    # 只有11个分钟点全部齐全才算完整；中间缺点同样不能声称0次/准确次数。
+    full = observed_minutes == expected_minutes
     status = 'full' if full else ('partial' if ordered else 'missing')
     return {
         'coverageStatus': status,
