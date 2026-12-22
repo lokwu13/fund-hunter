@@ -26,20 +26,22 @@ class AuctionWatchTest(unittest.TestCase):
         self.assertEqual(result['coverageStatus'], 'full')
         self.assertIs(result['dayHit'], True)
         self.assertIs(result['everBelowMinus5'], True)
-        self.assertIs(result['recoveredNearFlat'], True)
+        self.assertIs(result['recoveredAtOrAboveMinus5'], True)
         self.assertEqual(result['dipPointCount'], 4)
         self.assertEqual(result['minPct'], -9)
         self.assertEqual(result['repairPct'], 9)
 
-    def test_no_recovery_or_only_exact_minus_five_does_not_count(self):
-        no_recovery = summarize_records(series(moves={20: -9, 25: -1.01}), 100)
+    def test_only_close_still_below_minus_five_does_not_count(self):
+        no_recovery = summarize_records(series(moves={20: -9, 25: -5.01}), 100)
         self.assertIs(no_recovery['dayHit'], False)
-        self.assertIs(no_recovery['recoveredNearFlat'], False)
-        exact = summarize_records(series(moves={20: -5, 25: 0}), 100)
-        self.assertIs(exact['everBelowMinus5'], False)
-        self.assertIs(exact['dayHit'], False)
-        near_flat = summarize_records(series(moves={20: -5.01, 25: -1}), 100)
-        self.assertIs(near_flat['dayHit'], True)
+        self.assertIs(no_recovery['recoveredAtOrAboveMinus5'], False)
+        exact_dip_only = summarize_records(series(moves={20: -5, 25: 0}), 100)
+        self.assertIs(exact_dip_only['everBelowMinus5'], False)
+        self.assertIs(exact_dip_only['dayHit'], False)
+        minus_two = summarize_records(series(moves={20: -5.01, 25: -2}), 100)
+        self.assertIs(minus_two['dayHit'], True)
+        exact_recovery = summarize_records(series(moves={20: -9, 25: -5}), 100)
+        self.assertIs(exact_recovery['dayHit'], True)
         red = summarize_records(series(moves={20: -9, 25: 1}), 100)
         self.assertIs(red['dayHit'], True)
 
@@ -67,7 +69,7 @@ class AuctionWatchTest(unittest.TestCase):
         d3 = merge_fetch(cache, '20261225', targets,
                          [fetched(code, series('2026-12-25', {20: -9, 25: -2}))],
                          datetime(2026, 12, 25, 9, 26, tzinfo=TZ))
-        self.assertEqual(d3['items'][code]['cumulativeCount'], 2)
+        self.assertEqual(d3['items'][code]['cumulativeCount'], 3)  # 9:25为-2%也要累计。
         # 晚间已退出第3步和我的个股，空名单必须原样保存，不能回退成早间名单。
         enrich_fund_data({'stocks': [], 'funnel': {'steps': []}}, cache, '20261225')
         self.assertEqual(cache['days']['20261225']['membershipCodes'], [])
@@ -90,7 +92,7 @@ class AuctionWatchTest(unittest.TestCase):
     def test_same_cumulative_reaches_step3_bottom_watch_and_my_stocks(self):
         item = {'code': '600000.SH', 'name': '浦发银行', 'tradeDate': '2026-12-23',
                 'coverageStatus': 'full', 'dayHit': True, 'cumulativeCount': 3,
-                'everBelowMinus5': True, 'recoveredNearFlat': True, 'dipPointCount': 4,
+                'everBelowMinus5': True, 'recoveredAtOrAboveMinus5': True, 'dipPointCount': 4,
                 'minPct': -9, 'minTime': '09:20', 'lastPct': 0, 'repairPct': 9,
                 'firstTime': '09:15', 'lastTime': '09:25', 'pointCount': 11, 'records': []}
         cache = {'version': 1, 'days': {'20261223': {'items': {'600000.SH': item}, 'final': True}}}

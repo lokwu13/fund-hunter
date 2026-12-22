@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """集合竞价深蹲监测：东财 trends2，9:15–9:25 匹配价相对昨收严格 < -5%。
 
-只统计和展示，不改变漏斗资格。曾破-5%且9:25修复至>=-1%时当天记1次，
+只统计和展示，不改变漏斗资格。曾破-5%且9:25修复至>=-5%时当天记1次，
 当天多次击穿不重复计；连续纳入观察期间逐日累计，离开后重新纳入重新累计。
 缓存保留原始价格点，多次云端快照按时间戳去重合并；缺完整覆盖不判定当日。
 """
@@ -109,15 +109,15 @@ def summarize_records(records: list[dict[str, Any]], pre_close: float | None = N
     observed_minutes = {str(r['time'])[11:16] for r in ordered}
     full = observed_minutes == expected_minutes
     status = 'full' if full else ('partial' if ordered else 'missing')
-    # “接近平盘”量化为9:25最后匹配价>=-1%；红盘自然包含。每天最多记1次。
+    # 9:25回到-5%或以上即算修复（-2%也算）；仍严格低于-5%才不计。
     ever_below = bool(dip_points) if ordered else None
-    recovered = bool(last_pct is not None and last_pct >= -1.0) if ordered else None
+    recovered = bool(last_pct is not None and last_pct >= -5.0) if ordered else None
     day_hit = bool(ever_below and recovered) if full else None
     return {
         'coverageStatus': status,
         'dayHit': day_hit,
         'everBelowMinus5': ever_below,
-        'recoveredNearFlat': recovered,
+        'recoveredAtOrAboveMinus5': recovered,
         'dipPointCount': len(dip_points),
         'minPct': round(min_pct, 2) if min_pct is not None else None,
         'minTime': str(min_rec['time'])[11:16] if min_rec else None,
@@ -258,7 +258,7 @@ def _public_item(item: dict[str, Any] | None, code: str, name: str, trade_date: 
         'dayHit': source.get('dayHit'),
         'cumulativeCount': int(source.get('cumulativeCount') or 0),
         'everBelowMinus5': source.get('everBelowMinus5'),
-        'recoveredNearFlat': source.get('recoveredNearFlat'),
+        'recoveredAtOrAboveMinus5': source.get('recoveredAtOrAboveMinus5'),
         'dipPointCount': source.get('dipPointCount', 0),
         'minPct': source.get('minPct'), 'minTime': source.get('minTime'),
         'lastPct': source.get('lastPct'), 'repairPct': source.get('repairPct'),
@@ -302,7 +302,7 @@ def enrich_fund_data(data: dict[str, Any], cache: dict[str, Any], trade_date: st
         'cumulativeEventCount': sum(v['cumulativeCount'] for v in public.values()),
         'final': bool(day.get('final')), 'updatedAt': day.get('updatedAt'),
         'source': SOURCE,
-        'rule': '每个完整监测交易日最多记1次：9:15–9:25曾严格<-5%，且9:25最后匹配价>=-1%（接近平盘或红盘）。当日无论击穿多少次都只记1次；连续纳入第3步或我的个股期间逐日累计，两处均离开后重新纳入则从0重新累计。仅展示，不影响选股、共振或排雷。',
+        'rule': '每个完整监测交易日最多记1次：9:15–9:25曾严格<-5%，且9:25最后匹配价>=-5%（例如-2%也计，恰好-5%也计）；9:25仍严格<-5%才不计。当日无论击穿多少次都只记1次；连续纳入第3步或我的个股期间逐日累计，两处均离开后重新纳入则从0重新累计。仅展示，不影响选股、共振或排雷。',
         'note': '完整11分钟点才判定当日是否记1；缺覆盖保留历史累计但不判定当日，不把缺失当0。首次真实竞价字段仍待验收。',
     }
     return data

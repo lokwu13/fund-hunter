@@ -28,12 +28,12 @@ export interface AuctionWatchItem {
   name: string;
   tradeDate: string;
   coverageStatus: 'full' | 'partial' | 'missing';
-  /** 当日曾破-5%且9:25修复至>=-1%才记1；每天最多1次，非完整覆盖为null。 */
+  /** 当日曾破-5%且9:25回到>=-5%就记1；9:25仍<-5%才不计，非完整覆盖为null。 */
   dayHit: boolean | null;
   /** 连续纳入第3步或我的个股期间的达标日累计；离开两处后重新纳入则从0开始。 */
   cumulativeCount: number;
   everBelowMinus5: boolean | null;
-  recoveredNearFlat: boolean | null;
+  recoveredAtOrAboveMinus5: boolean | null;
   dipPointCount: number;
   minPct: number | null;
   minTime: string | null;

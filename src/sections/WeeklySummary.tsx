@@ -87,7 +87,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
   const auctionBadge = (aw?: import('@/hooks/useFundData').AuctionWatchItem | null) => {
     if (!aw) return null;
     const detail = aw.coverageStatus === 'full'
-      ? `今日${aw.dayHit ? '记1次' : '不记次'}；曾破-5%=${aw.everBelowMinus5 ? '是' : '否'}，9:25修复至>=-1%=${aw.recoveredNearFlat ? '是' : '否'}。最深${aw.minPct ?? '—'}%（${aw.minTime || '—'}），竞价末${aw.lastPct ?? '—'}%，修复${aw.repairPct ?? '—'}个百分点。当天多次击穿也只记1次；连续纳入期间累计${aw.cumulativeCount}天，离开两处名单后重新纳入从0开始。`
+      ? `今日${aw.dayHit ? '记1次' : '不记次'}；曾破-5%=${aw.everBelowMinus5 ? '是' : '否'}，9:25回到>=-5%=${aw.recoveredAtOrAboveMinus5 ? '是' : '否'}。最深${aw.minPct ?? '—'}%（${aw.minTime || '—'}），竞价末${aw.lastPct ?? '—'}%，修复${aw.repairPct ?? '—'}个百分点。当天多次击穿也只记1次；连续纳入期间累计${aw.cumulativeCount}天，离开两处名单后重新纳入从0开始。`
       : `今日竞价覆盖不完整，不判定是否记1；历史累计${aw.cumulativeCount}天保留。覆盖${aw.firstTime || '—'}～${aw.lastTime || '—'}。${aw.error || ''}`;
     if (aw.coverageStatus !== 'full' || aw.dayHit == null) {
       return <Badge variant="outline" className="text-[9px] h-4 px-1 border-slate-200 text-slate-400" title={detail}>竞价未完整·累计{aw.cumulativeCount}天</Badge>;
