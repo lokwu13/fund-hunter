@@ -122,6 +122,28 @@ class AuctionWatchTest(unittest.TestCase):
         self.assertEqual(result['repairPct'], 8.36)
 
     @patch('auction_watch.requests.get')
+    def test_junshi_688180_opening_match_at_92501_is_complete_daily_hit(self, get):
+        # 用户第二个真实样本：接口没有92500，开盘撮合在92501，必须纳入。
+        response = Mock()
+        response.json.return_value = {'rc': 0, 'data': {'cp': 25790, 'tc': 4, 'data': [
+            {'t': 91837, 'p': 24180, 'v': 569.6, 'bs': 4},
+            {'t': 92458, 'p': 25780, 'v': 141.36, 'bs': 4},
+            {'t': 92501, 'p': 25800, 'v': 230.91, 'bs': 1},
+            {'t': 93001, 'p': 25940, 'v': 169.83, 'bs': 2},
+        ]}}
+        response.raise_for_status.return_value = None
+        get.return_value = response
+        result = fetch_one('688180.SH', '20261224')
+        summary = summarize_records(result['records'], result['preClose'], result['auctionComplete'])
+        self.assertIs(result['auctionComplete'], True)
+        self.assertEqual(len(result['records']), 3)
+        self.assertEqual(result['records'][-1]['time'], '2026-12-24 09:25:01')
+        self.assertEqual(summary['coverageStatus'], 'full')
+        self.assertIs(summary['dayHit'], True)
+        self.assertEqual(summary['minPct'], -6.24)
+        self.assertEqual(summary['lastPct'], 0.04)
+
+    @patch('auction_watch.requests.get')
     def test_fetch_one_stops_after_continuous_auction_and_never_passes_date(self, get):
         response = Mock()
         response.json.return_value = {'rc': 0, 'data': {'cp': 100000, 'tc': 3, 'data': [

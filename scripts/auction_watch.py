@@ -82,7 +82,7 @@ def parse_fenshi_page(payload: dict[str, Any], trade_date: str) -> tuple[list[di
         except (ValueError, TypeError, AttributeError):
             continue
         tick_values.append(raw_time)
-        if not (clock_time(9, 15) <= dt.time() <= clock_time(9, 25)) or price <= 0:
+        if not (clock_time(9, 15) <= dt.time() < clock_time(9, 30)) or price <= 0:
             continue
         pct = (price / pre_close - 1) * 100 if pre_close else None
         key = dt.strftime('%Y-%m-%d %H:%M:%S')
@@ -169,17 +169,16 @@ def fetch_one(code: str, trade_date: str) -> dict[str, Any]:
             records_by_time.update({r['time']: r for r in records})
             last_tick = meta.get('lastTick')
             total_ticks = meta.get('totalTicks')
-            has_925 = any(str(t)[11:16] == '09:25' for t in records_by_time)
+            has_opening_match = any(str(t)[11:16] == '09:25' for t in records_by_time)
             if last_tick is None:
                 break
-            if int(last_tick) > 92500:
-                complete = has_925
+            if int(last_tick) >= 93000:
+                # 09:25:00与09:25:01等均可能是开盘撮合；另须确认09:30连续竞价起点。
+                complete = has_opening_match
                 break
             if meta.get('pageTicks', 0) < PAGE_SIZE:
-                complete = has_925
                 break
             if isinstance(total_ticks, int) and (page + 1) * PAGE_SIZE >= total_ticks:
-                complete = has_925
                 break
         records = [records_by_time[k] for k in sorted(records_by_time)]
         if not records:
@@ -272,12 +271,14 @@ def collect(data_path: Path = DATA_PATH, cache_path: Path = CACHE_PATH, once: bo
         print(f'第三步名单日期{funnel_date}不是今天{trade_date}；接口不能补抓往日，跳过以防错标。')
         return {}
     day = (cache.get('days') or {}).get(trade_date) or {}
-    if day.get('final'):
-        print(f'竞价监测 {trade_date} 已封账，跳过。')
+    if day.get('final') and day.get('targetCount') and day.get('fullCount') == day.get('targetCount'):
+        print(f'竞价监测 {trade_date} 已完整封账，跳过。')
         enrich_fund_data(data, cache, trade_date)
         save_cache(cache, cache_path)
         _save_data(data, data_path)
         return day
+    if day.get('final'):
+        print(f'竞价监测 {trade_date} 仍有缺覆盖，允许后续备份重试。')
     if not targets:
         print('无竞价目标股票，跳过。')
         return day
