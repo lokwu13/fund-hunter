@@ -1,0 +1,399 @@
+{
+  "version": 1,
+  "startedAt": "2026-12-24",
+  "days": {
+    "2026-12-24": {
+      "601728.SH": {
+        "name": "中国电信",
+        "track": "reson",
+        "classicScore": 89,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 1,
+        "shadowRank": 1,
+        "rankDelta": 0
+      },
+      "600941.SH": {
+        "name": "中国移动",
+        "track": "reson",
+        "classicScore": 74,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 2,
+        "shadowRank": 2,
+        "rankDelta": 0
+      },
+      "603301.SH": {
+        "name": "振德医疗",
+        "track": "cherry",
+        "classicScore": 86,
+        "chipScore": 15,
+        "confidence": "A",
+        "baselineRank": 3,
+        "shadowRank": 3,
+        "rankDelta": 0
+      },
+      "601228.SH": {
+        "name": "广州港",
+        "track": "cherry",
+        "classicScore": null,
+        "chipScore": 11,
+        "confidence": "A",
+        "baselineRank": 4,
+        "shadowRank": 4,
+        "rankDelta": 0
+      },
+      "600028.SH": {
+        "name": "中国石化",
+        "track": "cherry",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 5,
+        "shadowRank": 5,
+        "rankDelta": 0
+      },
+      "601988.SH": {
+        "name": "中国银行",
+        "track": "cherry",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 6,
+        "shadowRank": 6,
+        "rankDelta": 0
+      },
+      "601088.SH": {
+        "name": "中国神华",
+        "track": "reserve",
+        "classicScore": 62,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 7,
+        "shadowRank": 7,
+        "rankDelta": 0
+      },
+      "600674.SH": {
+        "name": "川投能源",
+        "track": "reserve",
+        "classicScore": 86,
+        "chipScore": 15,
+        "confidence": "A",
+        "baselineRank": 12,
+        "shadowRank": 8,
+        "rankDelta": 4
+      },
+      "600900.SH": {
+        "name": "长江电力",
+        "track": "reserve",
+        "classicScore": 93,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 8,
+        "shadowRank": 9,
+        "rankDelta": -1
+      },
+      "600012.SH": {
+        "name": "皖通高速",
+        "track": "reserve",
+        "classicScore": 90,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 9,
+        "shadowRank": 10,
+        "rankDelta": -1
+      },
+      "600377.SH": {
+        "name": "宁沪高速",
+        "track": "reserve",
+        "classicScore": 88,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 10,
+        "shadowRank": 11,
+        "rankDelta": -1
+      },
+      "601169.SH": {
+        "name": "北京银行",
+        "track": "reserve",
+        "classicScore": 87,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 11,
+        "shadowRank": 12,
+        "rankDelta": -1
+      },
+      "601998.SH": {
+        "name": "中信银行",
+        "track": "reserve",
+        "classicScore": 64,
+        "chipScore": 10,
+        "confidence": "A",
+        "baselineRank": 15,
+        "shadowRank": 13,
+        "rankDelta": 2
+      },
+      "000429.SZ": {
+        "name": "粤高速A",
+        "track": "reserve",
+        "classicScore": 73,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 13,
+        "shadowRank": 14,
+        "rankDelta": -1
+      },
+      "601328.SH": {
+        "name": "交通银行",
+        "track": "reserve",
+        "classicScore": 65,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 14,
+        "shadowRank": 15,
+        "rankDelta": -1
+      },
+      "601919.SH": {
+        "name": "中远海控",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 16,
+        "shadowRank": 16,
+        "rankDelta": 0
+      },
+      "600863.SH": {
+        "name": "华能蒙电",
+        "track": "reserve",
+        "classicScore": 89,
+        "chipScore": 8,
+        "confidence": "A",
+        "baselineRank": 17,
+        "shadowRank": 17,
+        "rankDelta": 0
+      },
+      "002461.SZ": {
+        "name": "珠江啤酒",
+        "track": "reserve",
+        "classicScore": 81,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 18,
+        "shadowRank": 18,
+        "rankDelta": 0
+      },
+      "002850.SZ": {
+        "name": "科达利",
+        "track": "reserve",
+        "classicScore": 57,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 19,
+        "shadowRank": 19,
+        "rankDelta": 0
+      },
+      "600704.SH": {
+        "name": "物产中大",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 7,
+        "confidence": "A",
+        "baselineRank": 20,
+        "shadowRank": 20,
+        "rankDelta": 0
+      },
+      "000902.SZ": {
+        "name": "新洋丰",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 21,
+        "shadowRank": 21,
+        "rankDelta": 0
+      },
+      "601818.SH": {
+        "name": "光大银行",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 22,
+        "shadowRank": 22,
+        "rankDelta": 0
+      },
+      "601318.SH": {
+        "name": "中国平安",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 8,
+        "confidence": "A",
+        "baselineRank": 23,
+        "shadowRank": 23,
+        "rankDelta": 0
+      },
+      "000651.SZ": {
+        "name": "格力电器",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 24,
+        "shadowRank": 24,
+        "rankDelta": 0
+      },
+      "000997.SZ": {
+        "name": "新大陆",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 25,
+        "shadowRank": 25,
+        "rankDelta": 0
+      },
+      "002203.SZ": {
+        "name": "海亮股份",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 26,
+        "shadowRank": 26,
+        "rankDelta": 0
+      },
+      "000975.SZ": {
+        "name": "山金国际",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 27,
+        "shadowRank": 27,
+        "rankDelta": 0
+      },
+      "603379.SH": {
+        "name": "三美股份",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 28,
+        "shadowRank": 28,
+        "rankDelta": 0
+      },
+      "603156.SH": {
+        "name": "养元饮品",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 29,
+        "shadowRank": 29,
+        "rankDelta": 0
+      },
+      "603019.SH": {
+        "name": "中科曙光",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 30,
+        "shadowRank": 30,
+        "rankDelta": 0
+      },
+      "002736.SZ": {
+        "name": "国信证券",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 31,
+        "shadowRank": 31,
+        "rankDelta": 0
+      },
+      "002468.SZ": {
+        "name": "申通快递",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 8,
+        "confidence": "A",
+        "baselineRank": 36,
+        "shadowRank": 32,
+        "rankDelta": 4
+      },
+      "600016.SH": {
+        "name": "民生银行",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 32,
+        "shadowRank": 33,
+        "rankDelta": -1
+      },
+      "600015.SH": {
+        "name": "华夏银行",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 33,
+        "shadowRank": 34,
+        "rankDelta": -1
+      },
+      "600660.SH": {
+        "name": "福耀玻璃",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 34,
+        "shadowRank": 35,
+        "rankDelta": -1
+      },
+      "600535.SH": {
+        "name": "天士力",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 35,
+        "shadowRank": 36,
+        "rankDelta": -1
+      },
+      "600690.SH": {
+        "name": "海尔智家",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 37,
+        "shadowRank": 37,
+        "rankDelta": 0
+      },
+      "002270.SZ": {
+        "name": "华明装备",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 38,
+        "shadowRank": 38,
+        "rankDelta": 0
+      },
+      "002311.SZ": {
+        "name": "海大集团",
+        "track": "reserve",
+        "classicScore": 69,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 39,
+        "shadowRank": 39,
+        "rankDelta": 0
+      }
+    }
+  },
+  "note": "筹码影子试行：每日保留原排序与影子排序，不记录任何入围资格变化。"
+}
