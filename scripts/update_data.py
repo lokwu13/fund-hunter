@@ -909,8 +909,11 @@ SCAN_POSITION_NOTE = ('位置口径：行业等权收益合成指数近似（非
                       '缩量=近5日均额/前5日均额<0.8，低位缩量吸筹加分')
 
 
-def build_sector_scan(hist, trade_date, today_map):
-    """板块资金扫描榜（精简版）：只保留触发信号的板块，每个板块附 2 只吸筹个股。
+def build_sector_scan(hist, trade_date, today_map, concept_names=None):
+    """板块资金扫描榜（精简版）：行业与大栏目15概念同口径、分类型监测。
+
+    概念只使用真实THS成分聚合历史；concept_names为空时保持原行业扫描兼容行为。
+    每个触发板块附2只吸筹个股，概念成分可重叠，绝不复制所属行业资金。
 
     信号规则（2026-09-08 历史位置分层版，数据来自行业资金历史沉淀）：
     - 短窗位置分层（等权收益合成指数近似，非真实板块指数）：
@@ -928,12 +931,17 @@ def build_sector_scan(hist, trade_date, today_map):
     回测依据（81交易日×110行业）：低位信号10日胜率~59%/中位+1.4~1.9%，
     高位信号胜率17~29%/中位-3.4~-3.8%；高潮风险高位触发 8/8 后续下跌。
     """
-    industries = set()
+    concept_names = set(concept_names or [])
+    groups = {}
     for day in hist['days'].values():
-        industries.update(day.get('sectors', {}).keys())
+        for name in (day.get('sectors') or {}):
+            groups.setdefault(name, '行业')
+        for name in (day.get('concepts') or {}):
+            if name in concept_names and name not in groups:
+                groups[name] = '概念'
     items = []
     latest = trade_date
-    for ind in sorted(industries):
+    for ind in sorted(groups):
         rows = _history_series(hist, ind)
         if len(rows) < 3:
             continue
@@ -1006,6 +1014,7 @@ def build_sector_scan(hist, trade_date, today_map):
                   for s in (today_map.get(ind) or [])[:2]]
         items.append({
             'sector': ind,
+            'sectorType': groups[ind],
             'netInflow1d': round(rows[-1][1], 2),
             'netInflow5d': round(sum(r[1] for r in rows[-5:]), 2),
             'consecutiveDays': consec,
@@ -3469,8 +3478,30 @@ def build_funnel(data):
     stock_concepts = cached_stock_concepts(
         _load_json_cache(SECTOR_CROWDING_CACHE_PATH, {}) or {})
     flows = {i['name']: i for i in (data.get('sectorFlows') or {}).get('items') or []}
+    industry_names = set(flows)
+    concept_names = {str(i.get('name')) for i in data.get('conceptSectors') or [] if i.get('name')}
+    sector_universe = {
+        'industryCount': len(industry_names), 'conceptCount': len(concept_names),
+        'industries': sorted(industry_names), 'concepts': sorted(concept_names),
+        'sharedNames': sorted(industry_names & concept_names),
+        'source': '板块大栏目 sectorFlows 行业 ∪ conceptSectors 概念',
+    }
+    sector_types = {name: '行业' for name in industry_names}
+    for name in concept_names:
+        sector_types.setdefault(name, '概念')
+    # 第2步与板块大栏目共用110行业+15概念目录。概念资金只读真实THS成分聚合历史，
+    # 不读取大栏目静态mainFlow，也不把所属行业资金复制到概念。
+    for name in sorted(concept_names - industry_names):
+        rows = _history_series(hist, name)
+        flow = {'name': name, 'sectorType': '概念'}
+        if rows:
+            for window in (1, 5, 10, 20):
+                flow[f'net{window}'] = round(sum(r[1] for r in rows[-window:]), 2)
+        flows[name] = flow
     bw_map = {i['sector']: i for i in (data.get('bottomWatch') or {}).get('items') or []}
     scan_map = {i['sector']: i for i in (data.get('sectorScan') or {}).get('items') or []}
+    for item in list(bw_map.values()) + list(scan_map.values()):
+        sector_types.setdefault(item['sector'], item.get('sectorType') or '行业')
     mine_codes = {m['code'] for m in (data.get('mineWatch') or {}).get('items') or []}
     # 第3步最终防线：即使用户数据块来自旧缓存，也重新用日K核验60日新低。
     vcp_cache_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -3617,7 +3648,7 @@ def build_funnel(data):
         if lc not in ('积聚期', '启动期'):
             continue
         bw_for_type = bw_map.get(n) or {}
-        sector_type = bw_for_type.get('sectorType') or '行业'
+        sector_type = sector_types.get(n) or bw_for_type.get('sectorType') or '行业'
         sp = sp_map.get(n)
         if not (sp and sp['qualified']):
             why = ('历史不足80日' if sp is None
@@ -3678,7 +3709,7 @@ def build_funnel(data):
         flow = flows.get(name) or {}
         if name not in watch_map:
             watch_map[name] = {
-                'sector': name, 'sectorType': (bw_map.get(name) or {}).get('sectorType') or '行业',
+                'sector': name, 'sectorType': sector_types.get(name) or (bw_map.get(name) or {}).get('sectorType') or '行业',
                 'lifecycle': lc_map.get(name), 'tier': 'watch', 'linkEligible': False,
                 'tradeDate': flow_date, 'pattern': (sp or {}).get('pattern'),
                 'volRatio': (sp or {}).get('volRatio'), 'patternEvidence': (sp or {}).get('evidence'),
@@ -3999,7 +4030,7 @@ def build_funnel(data):
             {'n': 2, 'key': 'sector', 'title': '圈板块', 'lamp': lamp2,
              'conclusion': concl2, 'guide': guide2, 'rows': step2_rows,
              'observationRows': observation_rows, 'allRows': step2_rows + observation_rows,
-             'collapsed': collapsed, 'dropped': dropped2},
+             'collapsed': collapsed, 'dropped': dropped2, 'sectorUniverse': sector_universe},
             {'n': 3, 'key': 'vcp', 'title': '个股形态', 'lamp': lamp3,
              'conclusion': concl3, 'guide': guide3, 'rows': step3_rows,
              'bottomShapeRows': bottom_shape_rows, 'excluded': step3_excluded},
@@ -4009,7 +4040,7 @@ def build_funnel(data):
         'note': ('五步漏斗（2026-09-27 第二波修订，用户正式指令）：0窗口（水温×债券相互关系）→1宽基四态'
                  '（阶段底部=一年分位≤30%/窄幅波动=低波/多头排列=50>150>200日线/高位）→2板块生命周期'
                  '（积聚=bottomWatch命中，启动=scan启动确认，主升=20日涨>10%且流入，高潮=高潮风险，'
-                 '退潮=流出+一年分位≥70%）；第2步入选=积聚∪启动 且 板块自身形态达标'
+                 '退潮=流出+一年分位≥70%）；第2步目录与板块大栏目对齐=sectorFlows行业∪conceptSectors十五概念，概念使用真实THS成分独立资金历史，一股可命中多个概念；第2步入选=积聚∪启动 且 板块自身形态达标'
                  '（VCP收缩/底部/指数放宽杯柄任一+10日/60日均额≤0.85，收盘口径近似，两条都要；'
                  '被卡掉的积聚/启动板块在 dropped 字段如实列出；rows仅原严格核心，observationRows独立收 dropped、形态合格且net20/net10有正证据、同日期dualAxes趋势补漏，均linkEligible=false，短线只作风险。'
                  '→3个股形态分共振组与形态观察组：🔗共振=原items中第2步核心板块；fixed_base标固定区间收缩且不升精选，strict/low_vol_tight VCP或杯柄仍需近10缓存日主力净流入≥6天；'
@@ -4382,7 +4413,8 @@ def fetch_sector_watch(pro, trade_date, data):
         if len(hist['days']) < 3:
             raise ValueError('sector history empty')
         today_map = _today_industry_stocks(pro, trade_date, ind_map, name_map, concept_members)
-        scan = build_sector_scan(hist, trade_date, today_map)
+        big_concept_names = [str(x.get('name')) for x in data.get('conceptSectors') or [] if x.get('name')]
+        scan = build_sector_scan(hist, trade_date, today_map, big_concept_names)
         data['sectorScan'] = scan
         n_stocks = sum(len(i.get('stocks', [])) for i in scan['items'])
         print(f"  sectorScan: {len(scan['items'])} signal sectors ({n_stocks} stocks attached)")
@@ -13168,7 +13200,7 @@ def main():
     else:
         data['marketStatus'] = f"数据至 {actual_date[5:7]}月{actual_date[8:10]}日 收盘"
 
-    # ── 集合竞价深蹲统计：读取早间云端缓存；失败不拖断晚间主更新 ──
+    # ── 集合竞价深蹲统计：读取当日盘后缓存；本步保存后由独立采集器抓当天逐笔 ──
     try:
         from auction_watch import enrich_fund_data, load_cache, save_cache
         auction_cache = load_cache()

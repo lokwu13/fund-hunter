@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""集合竞价深蹲监测：东财 trends2，9:15–9:25 匹配价相对昨收严格 < -5%。
+"""集合竞价深蹲监测：东财 getStockFenShi，盘后采集当天9:15–9:25逐笔。
 
 只统计和展示，不改变漏斗资格。曾破-5%且9:25修复至>=-5%时当天记1次，
 当天多次击穿不重复计；连续纳入观察期间逐日累计，离开后重新纳入重新累计。
-缓存保留原始价格点，多次云端快照按时间戳去重合并；缺完整覆盖不判定当日。
+接口date参数无效，绝不回填往日；每日汇总长期保留，原始逐笔保留最近12个采集日。
 """
 from __future__ import annotations
 
 import argparse
 import copy
 import json
-import time as time_module
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, time as clock_time
 from pathlib import Path
@@ -20,13 +19,14 @@ from zoneinfo import ZoneInfo
 import requests
 
 TZ = ZoneInfo('Asia/Shanghai')
-SOURCE = '东方财富 push2his trends2（f53匹配价/昨收）'
-URL = 'https://push2his.eastmoney.com/api/qt/stock/trends2/get'
+SOURCE = '东方财富 push2ex getStockFenShi（t/p/v/bs逐笔，cp昨收）'
+URL = 'https://push2ex.eastmoney.com/getStockFenShi'
 CACHE_PATH = Path('scripts/cache/auction_watch.json')
 DATA_PATH = Path('public/fund_data.json')
-KEEP_DAYS = 12
-FIELDS1 = ','.join(f'f{i}' for i in range(1, 14))
-FIELDS2 = ','.join(f'f{i}' for i in range(51, 66))
+RAW_RECORD_KEEP_DAYS = 12
+PAGE_SIZE = 100
+MAX_PAGES = 20
+UT = '7eea3edcaed734bea9cbfc24409ed989'
 
 
 def _code6(code: str) -> str:
@@ -62,40 +62,43 @@ def target_stocks(data: dict[str, Any]) -> dict[str, dict[str, str]]:
     return result
 
 
-def parse_auction_records(payload: dict[str, Any], trade_date: str) -> tuple[list[dict[str, Any]], float | None, str | None]:
-    """只取 f51 时间和 f53 匹配价；量/未匹配量不参与本次统计。"""
+def parse_fenshi_page(payload: dict[str, Any], trade_date: str) -> tuple[list[dict[str, Any]], float | None, dict[str, Any], str | None]:
+    """解析单页逐笔：t=HHMMSS、p/v/bs，cp=昨收；股票价格和昨收均缩放1000。"""
     body = payload.get('data') or {}
     try:
-        pre_close = float(body.get('preClose'))
+        pre_close = float(body.get('cp')) / 1000
     except (TypeError, ValueError):
         pre_close = None
     if pre_close is not None and pre_close <= 0:
         pre_close = None
     records: dict[str, dict[str, Any]] = {}
-    for raw in body.get('trends') or []:
-        cols = str(raw).split(',')
-        if len(cols) < 3:
-            continue
+    tick_values = []
+    for tick in body.get('data') or []:
         try:
-            dt = datetime.strptime(cols[0], '%Y-%m-%d %H:%M')
-            price = float(cols[2])
-        except (ValueError, TypeError):
+            raw_time = int(tick.get('t'))
+            hour, minute, second = raw_time // 10000, (raw_time // 100) % 100, raw_time % 100
+            dt = datetime.strptime(f'{trade_date} {hour:02d}:{minute:02d}:{second:02d}', '%Y%m%d %H:%M:%S')
+            price = float(tick.get('p')) / 1000
+        except (ValueError, TypeError, AttributeError):
             continue
-        if dt.strftime('%Y%m%d') != trade_date or not (clock_time(9, 15) <= dt.time() <= clock_time(9, 25)):
-            continue
-        if price <= 0:
+        tick_values.append(raw_time)
+        if not (clock_time(9, 15) <= dt.time() <= clock_time(9, 25)) or price <= 0:
             continue
         pct = (price / pre_close - 1) * 100 if pre_close else None
-        records[dt.strftime('%Y-%m-%d %H:%M')] = {
-            'time': dt.strftime('%Y-%m-%d %H:%M'),
-            'price': price,
+        key = dt.strftime('%Y-%m-%d %H:%M:%S')
+        records[key] = {
+            'time': key, 'price': price,
             'pct': round(pct, 4) if pct is not None else None,
+            'volume': tick.get('v'), 'bs': tick.get('bs'),
         }
+    meta = {'totalTicks': body.get('tc'), 'lastTick': max(tick_values) if tick_values else None,
+            'pageTicks': len(tick_values)}
     error = None if pre_close else '昨收缺失，无法计算竞价跌幅'
-    return [records[k] for k in sorted(records)], pre_close, error
+    return [records[k] for k in sorted(records)], pre_close, meta, error
 
 
-def summarize_records(records: list[dict[str, Any]], pre_close: float | None = None) -> dict[str, Any]:
+def summarize_records(records: list[dict[str, Any]], pre_close: float | None = None,
+                      capture_complete: bool | None = None) -> dict[str, Any]:
     ordered = sorted({str(r['time']): r for r in records if r.get('time') and r.get('pct') is not None}.values(),
                      key=lambda r: str(r['time']))
     dip_points = [r for r in ordered if float(r['pct']) < -5.0]  # 恰好 -5% 不算。
@@ -103,11 +106,16 @@ def summarize_records(records: list[dict[str, Any]], pre_close: float | None = N
     last_rec = ordered[-1] if ordered else None
     min_pct = float(min_rec['pct']) if min_rec else None
     last_pct = float(last_rec['pct']) if last_rec else None
-    first_time = str(ordered[0]['time'])[11:16] if ordered else None
-    last_time = str(last_rec['time'])[11:16] if last_rec else None
+    first_time = str(ordered[0]['time'])[11:] if ordered else None
+    last_time = str(last_rec['time'])[11:] if last_rec else None
     expected_minutes = {f'09:{minute:02d}' for minute in range(15, 26)}
     observed_minutes = {str(r['time'])[11:16] for r in ordered}
-    full = observed_minutes == expected_minutes
+    tick_mode = any(len(str(r.get('time') or '')) > 16 for r in ordered)
+    if tick_mode:
+        # 逐笔并不要求每分钟都有点；必须翻页确认9:25及后续连续竞价起点。
+        full = bool(capture_complete) if capture_complete is not None else '09:25' in observed_minutes
+    else:
+        full = observed_minutes == expected_minutes  # 兼容旧trends2缓存
     status = 'full' if full else ('partial' if ordered else 'missing')
     # 9:25回到-5%或以上即算修复（-2%也算）；仍严格低于-5%才不计。
     ever_below = bool(dip_points) if ordered else None
@@ -120,7 +128,7 @@ def summarize_records(records: list[dict[str, Any]], pre_close: float | None = N
         'recoveredAtOrAboveMinus5': recovered,
         'dipPointCount': len(dip_points),
         'minPct': round(min_pct, 2) if min_pct is not None else None,
-        'minTime': str(min_rec['time'])[11:16] if min_rec else None,
+        'minTime': str(min_rec['time'])[11:] if min_rec else None,
         'lastPct': round(last_pct, 2) if last_pct is not None else None,
         'repairPct': round(last_pct - min_pct, 2) if min_pct is not None and last_pct is not None else None,
         'firstTime': first_time,
@@ -131,23 +139,59 @@ def summarize_records(records: list[dict[str, Any]], pre_close: float | None = N
 
 
 def fetch_one(code: str, trade_date: str) -> dict[str, Any]:
+    """只取当天竞价；翻到连续竞价起点即停，通常1页，不下载全天分笔。"""
     secid = _secid(code)
     if not secid:
-        return {'code': code, 'records': [], 'preClose': None, 'error': f'不支持的市场代码：{code}'}
-    params = {
-        'secid': secid, 'fields1': FIELDS1, 'fields2': FIELDS2,
-        'ndays': 1, 'iscr': 0, 'ut': 'fa5fd1943c7b386f172d6893dbfba10b',
-    }
+        return {'code': code, 'records': [], 'preClose': None, 'auctionComplete': False,
+                'error': f'不支持的市场代码：{code}'}
+    market, _, num = secid.partition('.')
+    records_by_time: dict[str, dict[str, Any]] = {}
+    pre_close = None
+    complete = False
+    pages_fetched = 0
     try:
-        response = requests.get(URL, params=params, timeout=15,
-                                headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://quote.eastmoney.com/'})
-        response.raise_for_status()
-        records, pre_close, error = parse_auction_records(response.json(), trade_date)
-        if not records and not error:
-            error = '当日未返回9:15–9:25竞价记录'
-        return {'code': code, 'records': records, 'preClose': pre_close, 'error': error}
+        for page in range(MAX_PAGES):
+            params = {
+                'pagesize': PAGE_SIZE, 'ut': UT, 'dpt': 'wzfscj', 'pageindex': page,
+                'id': f'{num}{1 if market == "1" else 2}', 'sort': 1, 'ft': 1,
+                'code': num, 'market': int(market),
+                #  deliberately不传date/_var：实测均无效，只接受接口当天数据。
+            }
+            response = requests.get(URL, params=params, timeout=20,
+                                    headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://quote.eastmoney.com/'})
+            response.raise_for_status()
+            payload = response.json()
+            if not payload.get('data'):
+                raise ValueError(f'逐笔接口无data（rc={payload.get("rc")}）')
+            records, pc, meta, error = parse_fenshi_page(payload, trade_date)
+            pages_fetched += 1
+            pre_close = pre_close or pc
+            records_by_time.update({r['time']: r for r in records})
+            last_tick = meta.get('lastTick')
+            total_ticks = meta.get('totalTicks')
+            has_925 = any(str(t)[11:16] == '09:25' for t in records_by_time)
+            if last_tick is None:
+                break
+            if int(last_tick) > 92500:
+                complete = has_925
+                break
+            if meta.get('pageTicks', 0) < PAGE_SIZE:
+                complete = has_925
+                break
+            if isinstance(total_ticks, int) and (page + 1) * PAGE_SIZE >= total_ticks:
+                complete = has_925
+                break
+        records = [records_by_time[k] for k in sorted(records_by_time)]
+        if not records:
+            error = '当天未返回9:15–9:25竞价逐笔'
+        elif not complete:
+            error = '竞价逐笔未完整确认9:25及连续竞价起点'
+        return {'code': code, 'records': records, 'preClose': pre_close,
+                'auctionComplete': complete, 'pagesFetched': pages_fetched, 'error': error}
     except Exception as exc:  # 单票失败不拖断其他票或 nightly。
-        return {'code': code, 'records': [], 'preClose': None, 'error': f'{type(exc).__name__}: {exc}'[:300]}
+        return {'code': code, 'records': [records_by_time[k] for k in sorted(records_by_time)],
+                'preClose': pre_close, 'auctionComplete': False, 'pagesFetched': pages_fetched,
+                'error': f'{type(exc).__name__}: {exc}'[:300]}
 
 
 def load_cache(path: Path = CACHE_PATH) -> dict[str, Any]:
@@ -180,7 +224,8 @@ def merge_fetch(cache: dict[str, Any], trade_date: str, targets: dict[str, dict[
         merged.update({str(r['time']): r for r in result.get('records') or []})
         records = [merged[k] for k in sorted(merged)]
         pre_close = result.get('preClose') or old.get('preClose')
-        summary = summarize_records(records, pre_close)
+        capture_complete = result.get('auctionComplete', old.get('auctionComplete'))
+        summary = summarize_records(records, pre_close, capture_complete)
         prior_count = int((previous_items.get(code) or {}).get('cumulativeCount') or 0) \
             if code in previous_membership else 0
         summary['cumulativeCount'] = prior_count + (1 if summary.get('dayHit') is True else 0)
@@ -191,7 +236,8 @@ def merge_fetch(cache: dict[str, Any], trade_date: str, targets: dict[str, dict[
             'records': records,
             'observedAt': now.isoformat(timespec='seconds'),
             'source': SOURCE,
-            'error': None if records else (result.get('error') or old.get('error')),
+            'auctionComplete': summary.get('coverageStatus') == 'full',
+            'error': None if summary.get('coverageStatus') == 'full' else (result.get('error') or old.get('error')),
         })
         items[code] = summary
     statuses = [(items.get(code) or {}).get('coverageStatus') for code in targets]
@@ -202,9 +248,13 @@ def merge_fetch(cache: dict[str, Any], trade_date: str, targets: dict[str, dict[
     if now.time() >= clock_time(9, 35) and any(s in ('full', 'partial') for s in statuses):
         day['final'] = True  # 最后一次备份仍缺覆盖时封账，但保留 partial/missing，绝不填0。
     day['updatedAt'] = now.isoformat(timespec='seconds')
-    for old_date in sorted(days)[:-KEEP_DAYS]:
-        del days[old_date]
-    cache['version'] = 1
+    # 每日汇总永久保留以维持连续累计；仅清理较早采集日的原始逐笔，控制仓库体积。
+    for old_date in sorted(days)[:-RAW_RECORD_KEEP_DAYS]:
+        for old_item in (days[old_date].get('items') or {}).values():
+            if old_item.get('records'):
+                old_item['records'] = []
+                old_item['rawRecordsArchived'] = True
+    cache['version'] = 3
     return day
 
 
@@ -214,6 +264,13 @@ def collect(data_path: Path = DATA_PATH, cache_path: Path = CACHE_PATH, once: bo
     cache = load_cache(cache_path)
     now = datetime.now(TZ)
     trade_date = now.strftime('%Y%m%d')
+    funnel_date = str((data.get('funnel') or {}).get('trade_date') or '').replace('-', '')
+    if now.time() < clock_time(9, 26):
+        print('竞价尚未结束：本采集器只在9:26后抓当天完整逐笔，跳过。')
+        return {}
+    if funnel_date and funnel_date != trade_date:
+        print(f'第三步名单日期{funnel_date}不是今天{trade_date}；接口不能补抓往日，跳过以防错标。')
+        return {}
     day = (cache.get('days') or {}).get(trade_date) or {}
     if day.get('final'):
         print(f'竞价监测 {trade_date} 已封账，跳过。')
@@ -224,28 +281,23 @@ def collect(data_path: Path = DATA_PATH, cache_path: Path = CACHE_PATH, once: bo
     if not targets:
         print('无竞价目标股票，跳过。')
         return day
-    while True:
-        now = datetime.now(TZ)
-        print(f'[{now.isoformat(timespec="seconds")}] 采集 {len(targets)} 只竞价快照')
-        fetched = []
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            futures = {pool.submit(fetch_one, code, trade_date): code for code in targets}
-            for future in as_completed(futures):
-                fetched.append(future.result())
-        day = merge_fetch(cache, trade_date, targets, fetched, now)
-        has_records = any((item.get('records') or []) for item in (day.get('items') or {}).values())
-        if has_records:
-            enrich_fund_data(data, cache, trade_date)
-            save_cache(cache, cache_path)
-            _save_data(data, data_path)
-        else:
-            # 节假日/接口尚未给出竞价：不落一份“全缺失”脏数据，也不产生无意义提交。
-            (cache.get('days') or {}).pop(trade_date, None)
-            print('  当日尚无竞价记录，不写缓存、不把缺失当0次')
-        print(f"  完整 {day.get('fullCount', 0)}/{len(targets)}；final={day.get('final')}")
-        if once or day.get('final') or now.time() >= clock_time(9, 26):
-            break
-        time_module.sleep(45)
+    print(f'[{now.isoformat(timespec="seconds")}] 盘后采集 {len(targets)} 只当天竞价逐笔')
+    fetched = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {pool.submit(fetch_one, code, trade_date): code for code in targets}
+        for future in as_completed(futures):
+            fetched.append(future.result())
+    day = merge_fetch(cache, trade_date, targets, fetched, now)
+    has_records = any((item.get('records') or []) for item in (day.get('items') or {}).values())
+    if has_records:
+        enrich_fund_data(data, cache, trade_date)
+        save_cache(cache, cache_path)
+        _save_data(data, data_path)
+    else:
+        # 节假日/接口尚未给出竞价：不落一份“全缺失”脏数据，也不产生无意义提交。
+        (cache.get('days') or {}).pop(trade_date, None)
+        print('  当日尚无竞价记录，不写缓存、不把缺失当0次')
+    print(f"  完整 {day.get('fullCount', 0)}/{len(targets)}；final={day.get('final')}")
     return day
 
 
@@ -293,7 +345,7 @@ def enrich_fund_data(data: dict[str, Any], cache: dict[str, Any], trade_date: st
                     row['auctionWatch'] = copy.deepcopy(public[code])
     statuses = [v['coverageStatus'] for v in public.values()]
     data['auctionWatch'] = {
-        'version': 2,
+        'version': 3,
         'tradeDate': f'{td[:4]}-{td[4:6]}-{td[6:]}',
         'status': 'ok' if public and all(s == 'full' for s in statuses) else ('partial' if any(s in ('full', 'partial') for s in statuses) else 'missing'),
         'targetCount': len(public), 'fullCount': statuses.count('full'),
@@ -303,7 +355,7 @@ def enrich_fund_data(data: dict[str, Any], cache: dict[str, Any], trade_date: st
         'final': bool(day.get('final')), 'updatedAt': day.get('updatedAt'),
         'source': SOURCE,
         'rule': '每个完整监测交易日最多记1次：9:15–9:25曾严格<-5%，且9:25最后匹配价>=-5%（例如-2%也计，恰好-5%也计）；9:25仍严格<-5%才不计。当日无论击穿多少次都只记1次；连续纳入第3步或我的个股期间逐日累计，两处均离开后重新纳入则从0重新累计。仅展示，不影响选股、共振或排雷。',
-        'note': '完整11分钟点才判定当日是否记1；缺覆盖保留历史累计但不判定当日，不把缺失当0。首次真实竞价字段仍待验收。',
+        'note': '盘后getStockFenShi只抓接口当天逐笔，date参数无效，不补造往日。必须完整确认9:25及连续竞价起点才判定当日；缺覆盖保留历史累计但不判定、不把缺失当0。每日汇总长期保留，原始逐笔保留最近12个采集日。',
     }
     return data
 
@@ -320,7 +372,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--data', type=Path, default=DATA_PATH)
     parser.add_argument('--cache', type=Path, default=CACHE_PATH)
-    parser.add_argument('--once', action='store_true', help='只抓一次；正常云端任务默认轮询至9:26')
+    parser.add_argument('--once', action='store_true', help='兼容旧命令；当前每次运行只盘后抓取一次')
     args = parser.parse_args()
     collect(args.data, args.cache, args.once)
 

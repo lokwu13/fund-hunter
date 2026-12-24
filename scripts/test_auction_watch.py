@@ -2,8 +2,9 @@
 import copy
 import unittest
 from datetime import datetime
+from unittest.mock import Mock, patch
 
-from auction_watch import TZ, enrich_fund_data, merge_fetch, parse_auction_records, summarize_records
+from auction_watch import TZ, enrich_fund_data, fetch_one, merge_fetch, parse_fenshi_page, summarize_records
 
 
 def rec(date, minute, pct):
@@ -78,16 +79,63 @@ class AuctionWatchTest(unittest.TestCase):
                          datetime(2026, 12, 28, 9, 26, tzinfo=TZ))
         self.assertEqual(d4['items'][code]['cumulativeCount'], 1)
 
-    def test_parse_uses_f53_and_excludes_regular_session(self):
-        payload = {'data': {'preClose': 100, 'trends': [
-            '2026-12-23 09:20,91,91,92,90,10,9100,91,0,0,0,0',
-            '2026-12-23 09:30,100,100,100,100,20,20000,100,0,0,0,0',
+    def test_parse_fenshi_ticks_and_excludes_regular_session(self):
+        payload = {'data': {'cp': 100000, 'tc': 2, 'data': [
+            {'t': 92006, 'p': 91000, 'v': 10, 'bs': 4},
+            {'t': 93001, 'p': 100000, 'v': 20, 'bs': 1},
         ]}}
-        rows, pre_close, error = parse_auction_records(payload, '20261223')
+        rows, pre_close, meta, error = parse_fenshi_page(payload, '20261223')
         self.assertEqual(pre_close, 100)
         self.assertIsNone(error)
         self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['time'], '2026-12-23 09:20:06')
         self.assertEqual(rows[0]['pct'], -9)
+        self.assertEqual(rows[0]['volume'], 10)
+        self.assertEqual(rows[0]['bs'], 4)
+        self.assertEqual(meta['lastTick'], 93001)
+
+    def test_sparse_ticks_require_capture_completeness(self):
+        rows = [{'time': '2026-12-23 09:20:06', 'pct': -9},
+                {'time': '2026-12-23 09:25:00', 'pct': 0}]
+        complete = summarize_records(rows, 100, capture_complete=True)
+        self.assertEqual(complete['coverageStatus'], 'full')
+        self.assertIs(complete['dayHit'], True)
+        incomplete = summarize_records(rows, 100, capture_complete=False)
+        self.assertEqual(incomplete['coverageStatus'], 'partial')
+        self.assertIsNone(incomplete['dayHit'])
+
+    @patch('auction_watch.requests.get')
+    def test_fetch_one_stops_after_continuous_auction_and_never_passes_date(self, get):
+        response = Mock()
+        response.json.return_value = {'rc': 0, 'data': {'cp': 100000, 'tc': 3, 'data': [
+            {'t': 92006, 'p': 91000, 'v': 10, 'bs': 4},
+            {'t': 92500, 'p': 100000, 'v': 20, 'bs': 4},
+            {'t': 93001, 'p': 100000, 'v': 30, 'bs': 1},
+        ]}}
+        response.raise_for_status.return_value = None
+        get.return_value = response
+        result = fetch_one('600000.SH', '20261223')
+        self.assertEqual(get.call_count, 1)
+        params = get.call_args.kwargs['params']
+        self.assertNotIn('date', params)
+        self.assertNotIn('_var', params)
+        self.assertIs(result['auctionComplete'], True)
+        self.assertEqual(result['pagesFetched'], 1)
+        self.assertEqual(len(result['records']), 2)
+
+    def test_raw_ticks_pruned_but_daily_history_and_cumulative_survive(self):
+        cache = {'version': 1, 'days': {}}
+        code = '600000.SH'
+        targets = {code: {'code': code, 'name': '浦发银行'}}
+        for day_number in range(1, 14):
+            date = f'202612{day_number:02d}'
+            merge_fetch(cache, date, targets,
+                        [fetched(code, series(f'2026-12-{day_number:02d}', {20: -9, 25: 0}))],
+                        datetime(2026, 12, day_number, 22, 47, tzinfo=TZ))
+        self.assertEqual(len(cache['days']), 13)
+        self.assertEqual(cache['days']['20261201']['items'][code]['records'], [])
+        self.assertIs(cache['days']['20261201']['items'][code]['rawRecordsArchived'], True)
+        self.assertEqual(cache['days']['20261213']['items'][code]['cumulativeCount'], 13)
 
     def test_same_cumulative_reaches_step3_bottom_watch_and_my_stocks(self):
         item = {'code': '600000.SH', 'name': '浦发银行', 'tradeDate': '2026-12-23',

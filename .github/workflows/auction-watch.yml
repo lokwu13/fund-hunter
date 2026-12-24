@@ -1,12 +1,11 @@
 name: Auction Dip Watch
 
 on:
-  # 北京时间 09:16 主任务轮询至 09:26；09:27/09:37 为 GitHub 延迟或漏派备份。
-  # 完整覆盖后缓存 final=true，后续备份无请求、无提交；节假日无当日记录也不伪造0次。
+  # 主采集已接入Daily Update：当天第三步生成后立即盘后抓取。
+  # 北京时间22:47/23:47仅作漏抓备份；已封账或无当日记录时不产生提交。
   schedule:
-    - cron: '16 1 * * 1-5'
-    - cron: '27 1 * * 1-5'
-    - cron: '37 1 * * 1-5'
+    - cron: '47 14 * * 1-5'
+    - cron: '47 15 * * 1-5'
   workflow_dispatch:
 
 permissions:
@@ -30,8 +29,8 @@ jobs:
           python-version: '3.11'
       - name: Install requests
         run: pip install requests
-      - name: Collect and merge auction snapshots
-        run: python scripts/auction_watch.py
+      - name: Collect and merge today's auction ticks
+        run: python scripts/auction_watch.py --once
       - name: Commit data and cache
         run: |
           git config user.name "github-actions[bot]"

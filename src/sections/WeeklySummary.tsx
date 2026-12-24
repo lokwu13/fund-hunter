@@ -354,6 +354,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                     onNavigate?.('tools', r.lifecycle === '积聚期' ? 'bottom-watch' : 'sector-scan', r.sector);
                                   }}
                                 >{r.sector}</button>
+                                <Badge variant="outline" className={`text-[9px] h-4 px-1 ${r.sectorType === '概念' ? 'border-purple-200 text-purple-700' : 'border-slate-200 text-slate-600'}`}>{r.sectorType || '行业'}</Badge>
                                 <Badge className={`text-[9px] h-4 px-1 border-0 flex-shrink-0 ${
                                   r.lifecycle === '积聚期' ? 'bg-teal-500 text-white' : 'bg-orange-500 text-white'
                                 }`}>{r.lifecycle}</Badge>
@@ -431,6 +432,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                         className="text-xs font-semibold text-sky-700 underline decoration-dotted underline-offset-2"
                                         onClick={() => onNavigate?.('tools', r.lifecycle === '积聚期' ? 'bottom-watch' : 'sector-scan', r.sector)}
                                       >{r.sector}</button>
+                                      <Badge variant="outline" className={`text-[9px] h-4 px-1 ${r.sectorType === '概念' ? 'border-purple-200 text-purple-700' : 'border-slate-200 text-slate-600'}`}>{r.sectorType || '行业'}</Badge>
                                       <Badge variant="outline" className="text-[9px] h-4 px-1 border-sky-200 text-sky-700">观察联动</Badge>
                                       {r.lifecycle && r.lifecycle !== '半路' && <Badge className="text-[9px] h-4 px-1 border-0 bg-slate-400 text-white">{r.lifecycle}</Badge>}
                                       {r.pattern && <Badge className="text-[9px] h-4 px-1 border-0 bg-indigo-400 text-white" title={r.patternEvidence}>{r.pattern}·缩量{(r.volRatio ?? 0).toFixed(2)}</Badge>}

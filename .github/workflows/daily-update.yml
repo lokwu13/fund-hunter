@@ -72,6 +72,10 @@ jobs:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
         run: python scripts/update_data.py
 
+      - name: Collect today's auction ticks for current Step 3
+        if: github.event_name != 'push' && steps.guard.outputs.skip != 'true'
+        run: python scripts/auction_watch.py --once
+
       - name: Copy updated data to public
         if: github.event_name != 'push' && steps.guard.outputs.skip != 'true'
         run: cp src/data/fund_data.json public/fund_data.json
