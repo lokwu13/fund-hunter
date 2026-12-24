@@ -4,7 +4,7 @@ import type { ChipShadowEvidence } from '@/hooks/useFundData';
 const signed = (value?: number | null) => value == null ? '—' : `${value > 0 ? '+' : ''}${value}`;
 const pct = (value?: number | null) => value == null ? '—' : `${signed(value)}%`;
 
-export function chipShadowText(chip: ChipShadowEvidence) {
+export function chipShadowText(chip: ChipShadowEvidence, showRank = true) {
   return [
     `筹码结论：${chip.summaryScore == null ? '样本不足·不评分' : `${chip.summaryScore}/100·${chip.summaryLabel}`}·置信度${chip.confidence}`,
     `原始分 ${signed(chip.score)}（仅用于影子排序）；0～100 结论分以 50 为中性，越高代表持续集中证据越强`,
@@ -12,7 +12,9 @@ export function chipShadowText(chip: ChipShadowEvidence) {
     `两年趋势 ${chip.trendScore}/8；当前水平 ${chip.levelScore}/4；持续确认 ${chip.persistenceScore}/3；大宗 ${signed(chip.blockScore)}；股本 ${signed(chip.capitalScore)}`,
     `股东户数累计 ${pct(chip.holderChangePct)}；户均自由流通股 ${pct(chip.avgFreeShareChangePct)}；当前自身历史分位 ${chip.currentOwnPercentile ?? '—'}%`,
     `十大流通股东比例 ${chip.top10FloatRatioPct ?? '—'}%；较上期 ${pct(chip.top10FloatChangePct)}`,
-    `原排名 ${chip.baselineRank}；影子排名 ${chip.shadowRank}；经典形态分保持 ${chip.classicScoreUnchanged ?? '—'}，不影响入围/共振/排雷`,
+    showRank
+      ? `原排名 ${chip.baselineRank}；影子排名 ${chip.shadowRank}；经典形态分保持 ${chip.classicScoreUnchanged ?? '—'}，不影响入围/共振/排雷`
+      : '仅展示筹码结论，不改变底部观察纳入条件、经典形态分与原有顺序',
     `股东户数截至 ${chip.holderEndDate ?? '—'}（公告 ${chip.holderAnnDate ?? '—'}）；股本截至 ${chip.capitalAsOf ?? '—'}；大宗截至 ${chip.blockAsOf ?? '—'}`,
     chip.levelNote,
     chip.block?.note,
@@ -22,7 +24,7 @@ export function chipShadowText(chip: ChipShadowEvidence) {
   ].filter(Boolean).join('\n');
 }
 
-export default function ChipShadowBadge({ chip }: { chip?: ChipShadowEvidence | null }) {
+export default function ChipShadowBadge({ chip, showRank = true }: { chip?: ChipShadowEvidence | null; showRank?: boolean }) {
   if (!chip) return null;
   const positive = (chip.summaryScore ?? 50) > 50;
   const negative = (chip.summaryScore ?? 50) < 50;
@@ -30,12 +32,12 @@ export default function ChipShadowBadge({ chip }: { chip?: ChipShadowEvidence | 
   return (
     <Badge
       variant="outline"
-      title={chipShadowText(chip)}
+      title={chipShadowText(chip, showRank)}
       className={`text-[9px] h-4 px-1 ${positive ? 'border-teal-200 text-teal-700 bg-teal-50' : negative ? 'border-rose-200 text-rose-700 bg-rose-50' : 'border-slate-200 text-slate-500 bg-slate-50'}`}
     >
       {chip.summaryScore == null ? '筹码—' : `筹码${chip.summaryScore}`}·{chip.summaryLabel}·{chip.confidence}
-      {delta !== 0 && <span className="ml-0.5">{delta > 0 ? `↑${delta}` : `↓${Math.abs(delta)}`}</span>}
-      <span className="ml-0.5 opacity-70">影子</span>
+      {showRank && delta !== 0 && <span className="ml-0.5">{delta > 0 ? `↑${delta}` : `↓${Math.abs(delta)}`}</span>}
+      {showRank && <span className="ml-0.5 opacity-70">影子</span>}
     </Badge>
   );
 }
@@ -63,12 +65,15 @@ function HolderSparkline({ chip }: { chip: ChipShadowEvidence }) {
   );
 }
 
-export function ChipShadowDetail({ chip }: { chip?: ChipShadowEvidence | null }) {
+export function ChipShadowDetail({ chip, showRank = true }: { chip?: ChipShadowEvidence | null; showRank?: boolean }) {
   if (!chip) return null;
+  const rankText = chip.status === 'insufficient'
+    ? (showRank ? '样本不足不排序' : '样本不足·不评分/不排序')
+    : (showRank ? `原第${chip.baselineRank}→影子第${chip.shadowRank}` : '仅展示结论·不改底部纳入与顺序');
   return (
     <details className="mt-1 rounded border border-teal-100 bg-teal-50/40 px-2 py-1" onClick={(event) => event.stopPropagation()}>
       <summary className="cursor-pointer text-[10px] font-medium text-teal-800">
-        筹码结论 {chip.summaryScore == null ? '—' : `${chip.summaryScore}/100·${chip.summaryLabel}`} · {chip.holderPoints}期/{Math.round(chip.coverageDays / 30.44)}个月 · {chip.status === 'insufficient' ? '样本不足不排序' : `原第${chip.baselineRank}→影子第${chip.shadowRank}`}
+        筹码结论 {chip.summaryScore == null ? '—' : `${chip.summaryScore}/100·${chip.summaryLabel}`} · {chip.holderPoints}期/{Math.round(chip.coverageDays / 30.44)}个月 · {rankText}
       </summary>
       <div className="mt-1 grid gap-1 text-[10px] leading-relaxed text-slate-600 md:grid-cols-2">
         <p className="md:col-span-2 font-semibold text-teal-800">{chip.summaryConclusion}</p>

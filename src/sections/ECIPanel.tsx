@@ -10,7 +10,7 @@ import {
 import type { FundData } from '@/hooks/useFundData';
 import { formalPatternDisplayable, patternEvidenceText, vcpBottomReversalText, vcpDailyTrendText, vcpGestationText, vcpLowVolTightText } from './patternEvidence';
 import PatternHistoryLabel from './PatternHistoryLabel';
-import ChipShadowBadge from './ChipShadowBadge';
+import ChipShadowBadge, { ChipShadowDetail } from './ChipShadowBadge';
 import type { ChipShadowEvidence } from '@/hooks/useFundData';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
@@ -1290,11 +1290,13 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                         <Badge className={`text-[9px] h-4 px-1.5 border-0 ${w.formalAdmission ? 'bg-emerald-600 text-white' : w.qualificationStatus === 'pending' ? 'bg-slate-500 text-white' : 'bg-amber-500 text-white'}`}>
                           {w.qualificationLabel}
                         </Badge>
+                        <ChipShadowBadge chip={w.chipShadow} showRank={false} />
                       </div>
                       <p className="mt-1 text-[10px] text-slate-600">{patternEvidenceText(w.patternEvidence)}</p>
                       <p className="mt-1 text-[10px] font-semibold text-amber-700">
                         正式资格：{w.formalAdmission ? '通过' : '未通过'}；{w.patternReasons.join('；')}
                       </p>
+                      <ChipShadowDetail chip={w.chipShadow} showRank={false} />
                     </div>
                   ))}
                 </div>

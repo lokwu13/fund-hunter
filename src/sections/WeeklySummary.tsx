@@ -617,9 +617,11 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                           </Badge>
                                         )}
                                         {auctionBadge(w.auctionWatch)}
+                                        <ChipShadowBadge chip={w.chipShadow} showRank={false} />
                                       </div>
                                       <p className="mt-1 text-[10px] text-slate-600">{patternEvidenceText(w.patternEvidence)}</p>
                                       <p className="mt-0.5 text-[10px] font-semibold text-amber-700">正式资格：{w.formalAdmission ? '通过' : '未通过'}；{(w.patternReasons || []).join('；')}</p>
+                                      <ChipShadowDetail chip={w.chipShadow} showRank={false} />
                                     </div>
                                   ))}
                                 </div>

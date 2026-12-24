@@ -406,16 +406,21 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
     if not step:
         return None
     rows = list(step.get('rows') or [])
-    if not rows:
+    vcp = data.get('vcpStocks') or {}
+    bottom_rows = list(vcp.get('bottomShapeWatch') or [])
+    if not rows and not bottom_rows:
         return None
     as_of = _iso(as_of) or _iso((data.get('funnel') or {}).get('trade_date'))
     cache = _load(cache_path, {'version': 1, 'stocks': {}})
     stocks = cache.setdefault('stocks', {})
     assessments = {}
-    for row in rows:
+    # 第三步与底部观察按代码合并采集；同一股票重叠时只请求、评分一次。
+    targets = {}
+    for row in rows + bottom_rows:
         code = row.get('code')
-        if not code:
-            continue
+        if code:
+            targets.setdefault(code, row)
+    for code, row in targets.items():
         previous = stocks.get(code) or {}
         if pro is not None and allow_network:
             try:
@@ -458,18 +463,35 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
         row['chipShadowRank'] = shadow_rank[code]
         row['chipRankDelta'] = chip['rankDelta']
     step['rows'] = shadow
-    vcp = data.get('vcpStocks') or {}
     item_map = {}
     for key in ('items', 'patternCandidates', 'resonanceItems', 'observationItems'):
         for item in vcp.get(key) or []:
             if item.get('code') in assessments:
                 item_map[item['code']] = item
+    rows_by_code = {row['code']: row for row in rows}
     for code, item in item_map.items():
-        row = next(row for row in rows if row['code'] == code)
+        row = rows_by_code.get(code)
+        if row is None:
+            continue
         item['chipShadow'] = row['chipShadow']
         item['chipBaselineRank'] = row['chipBaselineRank']
         item['chipShadowRank'] = row['chipShadowRank']
         item['chipRankDelta'] = row['chipRankDelta']
+    # 底部观察仅附结论，不参与影子排名，也不改变其纳入条件、经典分与原顺序。
+    bottom_chips = {}
+    for index, row in enumerate(bottom_rows):
+        code = row['code']
+        chip = dict(assessments[code])
+        chip.update({
+            'baselineRank': index + 1, 'shadowRank': index + 1, 'rankDelta': 0,
+            'shadowComposite': None, 'classicScoreUnchanged': row.get('classicScore'),
+        })
+        row['chipShadow'] = chip
+        bottom_chips[code] = chip
+    for row in step.get('bottomShapeRows') or []:
+        chip = bottom_chips.get(row.get('code'))
+        if chip is not None:
+            row['chipShadow'] = dict(chip)
     if vcp:
         vcp['resonanceItems'] = [item_map[row['code']] for row in shadow
                                  if row.get('track') == 'reson' and row['code'] in item_map]
@@ -489,29 +511,36 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
             del history['days'][old]
         history['note'] = '筹码影子试行：每日保留原排序与影子排序，不记录任何入围资格变化。'
         _save(history_path, history)
-        counts = {
-            'ready': sum(chip['status'] == 'ready' for chip in assessments.values()),
-            'partial': sum(chip['status'] == 'partial' for chip in assessments.values()),
-            'insufficient': sum(chip['status'] == 'insufficient' for chip in assessments.values()),
-        }
+        def coverage(chip_rows):
+            return {
+                'ready': sum(assessments[row['code']]['status'] == 'ready' for row in chip_rows),
+                'partial': sum(assessments[row['code']]['status'] == 'partial' for row in chip_rows),
+                'insufficient': sum(assessments[row['code']]['status'] == 'insufficient' for row in chip_rows),
+            }
+        counts = coverage(rows)
+        bottom_counts = coverage(bottom_rows)
         meta = {
             'enabled': True, 'mode': 'shadow', 'tradeDate': as_of,
             'startedAt': history.get('startedAt') or as_of, 'trialTradingDays': len(history['days']),
-            'coverage': counts, 'admissionChanged': False, 'classicScoreChanged': False,
-            'resonanceChanged': False, 'source': SOURCE,
+            'coverage': counts, 'bottomCoverage': bottom_counts,
+            'admissionChanged': False, 'classicScoreChanged': False,
+            'resonanceChanged': False, 'bottomAdmissionChanged': False, 'bottomOrderChanged': False,
+            'source': SOURCE,
             'rule': ('两年股东户数稳健趋势0~8 + 自身户均自由流通股历史分位0~4 + 持续性0~3 '
                      '+ 大宗-3~+2 + 股本-5~+1；仅在同轨道/瑕疵/形态/资金层内试行排序。'
                      '不足6个披露点或覆盖不足时为中性；行业横截面未达可信样本，不参与本版评分。'),
         }
         vcp['chipShadow'] = meta
         vcp.setdefault('displayPolicy', {})['chipShadow'] = meta['rule']
+        vcp['displayPolicy']['chipBottomWatch'] = '底部价格结构观察只展示同一筹码结论与证据，不改变纳入条件、经典形态分或原有顺序。'
         data.setdefault('dataSources', {})['chipShadow'] = {
             'source': SOURCE, 'lastUpdate': as_of, 'freq': '日更拉取，披露日更新实际分数',
-            'note': '股东户数、十大流通股东、股本、大宗交易各自保留截至日；失败沿用缓存并降级，不伪造空数据。',
+            'note': '股东户数、十大流通股东、股本、大宗交易各自保留截至日；失败沿用缓存并降级，不伪造空数据。第三步与底部观察按代码去重采集。',
         }
     _save(cache_path, cache)
-    print('  chipShadow:', len(rows), '只，', assessments and
-          {key: sum(chip['status'] == key for chip in assessments.values()) for key in ('ready', 'partial', 'insufficient')})
+    print('  chipShadow: 第三步', len(rows), '只，底部观察', len(bottom_rows), '只，合并采集', len(targets), '只；',
+          {key: sum(assessments[row['code']]['status'] == key for row in rows)
+           for key in ('ready', 'partial', 'insufficient')})
     return assessments
 
 

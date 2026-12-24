@@ -815,6 +815,7 @@ export interface FundData {
       eligible: boolean; displayEligible: boolean; formalAdmission: boolean; patternReasons: string[];
       patternEvidence: import('../sections/patternEvidence').PatternEvidence;
       recent60dLowGate?: Recent60dLowGate;
+      chipShadow?: ChipShadowEvidence;
     }>;
     items: Array<{
       code: string;

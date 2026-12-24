@@ -207,6 +207,68 @@ class ShadowRankingTests(unittest.TestCase):
             self.assertEqual([row['code'] for row in rows], ['WEAK', 'STRONG'])
             self.assertTrue(all(row['chipShadow']['score'] is None for row in rows))
             self.assertTrue(all(row['chipRankDelta'] == 0 for row in rows))
+    def test_bottom_watch_reuses_overlap_and_preserves_order(self):
+        data = self.make_data()
+        bottom = [
+            {'code': 'BOTTOM_ONLY', 'name': '底部独有', 'sector': '医药', 'classicScore': 88},
+            {'code': 'STRONG', 'name': '强集中', 'sector': '银行', 'classicScore': 80},
+        ]
+        data['vcpStocks']['bottomShapeWatch'] = copy.deepcopy(bottom)
+        data['funnel']['steps'][0]['bottomShapeRows'] = copy.deepcopy(bottom)
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, history = Path(tmp) / 'cache.json', Path(tmp) / 'history.json'
+            cache.write_text(json.dumps({'stocks': {
+                'WEAK': make_stock([65000, 70000, 75000, 80000, 85000, 90000, 95000, 100000]),
+                'STRONG': make_stock(),
+                'BOTTOM_ONLY': make_stock(),
+            }}), encoding='utf-8')
+            calls = []
+            from unittest.mock import patch
+            def fetch(_pro, code, _as_of, previous):
+                calls.append(code)
+                return previous
+            with patch('chip_shadow._fetch_stock', side_effect=fetch):
+                update_chip_shadow(object(), data, AS_OF, self.sort_key, {'reserve': 2},
+                                   cache, history, allow_network=True)
+            self.assertEqual(len(calls), len(set(calls)))
+            self.assertEqual(set(calls), {'WEAK', 'STRONG', 'BOTTOM_ONLY'})
+            actual = data['vcpStocks']['bottomShapeWatch']
+            self.assertEqual([row['code'] for row in actual], ['BOTTOM_ONLY', 'STRONG'])
+            self.assertTrue(all(row['chipShadow']['summaryScore'] == 92 for row in actual))
+            self.assertTrue(all(row['chipShadow']['rankDelta'] == 0 for row in actual))
+            self.assertEqual([row['chipShadow']['baselineRank'] for row in actual], [1, 2])
+            funnel_bottom = data['funnel']['steps'][0]['bottomShapeRows']
+            self.assertEqual([row['code'] for row in funnel_bottom], ['BOTTOM_ONLY', 'STRONG'])
+            self.assertTrue(all(row['chipShadow']['summaryScore'] == 92 for row in funnel_bottom))
+            meta = data['vcpStocks']['chipShadow']
+            self.assertEqual(meta['bottomCoverage'], {'ready': 2, 'partial': 0, 'insufficient': 0})
+            self.assertFalse(meta['bottomAdmissionChanged'])
+            self.assertFalse(meta['bottomOrderChanged'])
+
+    def test_bottom_missing_history_is_neutral_without_reordering(self):
+        data = self.make_data()
+        data['vcpStocks']['bottomShapeWatch'] = [
+            {'code': 'BOTTOM_MISSING', 'name': '历史不足', 'sector': '医药', 'classicScore': 70},
+            {'code': 'BOTTOM_READY', 'name': '历史充足', 'sector': '医药', 'classicScore': 60},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, history = Path(tmp) / 'cache.json', Path(tmp) / 'history.json'
+            missing = make_stock()
+            missing['holders'] = missing['holders'][:2]
+            cache.write_text(json.dumps({'stocks': {
+                'WEAK': make_stock(), 'STRONG': make_stock(),
+                'BOTTOM_MISSING': missing, 'BOTTOM_READY': make_stock(),
+            }}), encoding='utf-8')
+            update_chip_shadow(None, data, AS_OF, self.sort_key, {'reserve': 2},
+                               cache, history, allow_network=False)
+            actual = data['vcpStocks']['bottomShapeWatch']
+            self.assertEqual([row['code'] for row in actual], ['BOTTOM_MISSING', 'BOTTOM_READY'])
+            self.assertIsNone(actual[0]['chipShadow']['score'])
+            self.assertIsNone(actual[0]['chipShadow']['summaryScore'])
+            self.assertEqual(actual[0]['chipShadow']['summaryLabel'], '样本不足')
+            self.assertEqual(actual[0]['chipShadow']['scoreForSort'], 0)
+            self.assertEqual(actual[0]['chipShadow']['rankDelta'], 0)
+            self.assertEqual(actual[1]['chipShadow']['summaryScore'], 92)
 
 
 if __name__ == '__main__':
