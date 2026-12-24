@@ -104,6 +104,23 @@ class AuctionWatchTest(unittest.TestCase):
         self.assertEqual(incomplete['coverageStatus'], 'partial')
         self.assertIsNone(incomplete['dayHit'])
 
+    def test_dizal_688192_deep_dip_then_near_flat_is_one_daily_hit(self):
+        # 用户提供的2026-12-24真实正样本：09:16:36报58.00，09:25修复至63.30。
+        rows = [
+            {'time': '2026-12-24 09:15:03', 'price': 63.4, 'pct': 0.0},
+            {'time': '2026-12-24 09:16:36', 'price': 58.0, 'pct': -8.5174},
+            {'time': '2026-12-24 09:20:00', 'price': 63.2, 'pct': -0.3155},
+            {'time': '2026-12-24 09:25:00', 'price': 63.3, 'pct': -0.1577},
+        ]
+        result = summarize_records(rows, 63.4, capture_complete=True)
+        self.assertEqual(result['coverageStatus'], 'full')
+        self.assertIs(result['dayHit'], True)
+        self.assertEqual(result['dipPointCount'], 1)
+        self.assertEqual(result['minPct'], -8.52)
+        self.assertEqual(result['minTime'], '09:16:36')
+        self.assertEqual(result['lastPct'], -0.16)
+        self.assertEqual(result['repairPct'], 8.36)
+
     @patch('auction_watch.requests.get')
     def test_fetch_one_stops_after_continuous_auction_and_never_passes_date(self, get):
         response = Mock()
