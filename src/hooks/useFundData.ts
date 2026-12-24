@@ -49,7 +49,7 @@ export interface AuctionWatchItem {
 
 export interface Recent60dLowGate {
   status: 'ok' | 'insufficient';
-  recentDays: 5;
+  recentDays: 20;
   lookbackDays: 60;
   asOf: string | null;
   /** true=严格刷新低点，false=完整样本确认未刷新，null=历史不足待核验。 */

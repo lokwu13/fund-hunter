@@ -14,7 +14,7 @@ sys.path.insert(0, SCRIPT_DIR)
 import update_data as ud
 
 
-def make_bars(count=70):
+def make_bars(count=90):
     start = datetime(2026, 1, 1)
     return [((start + timedelta(days=i)).strftime('%Y%m%d'), 11.0, 10.0, 10.5, 100.0)
             for i in range(count)]
@@ -28,10 +28,12 @@ def make_stock_rows(count=70, newest_low=False):
 
 
 class Recent60dLowGateTest(unittest.TestCase):
-    def test_recent_strict_break_is_excluded_with_audit(self):
+    def test_break_ten_days_ago_is_excluded_by_one_month_window(self):
         bars = make_bars()
-        bars[-2] = (bars[-2][0], 11.0, 9.99, 10.5, 100.0)
+        # 10个交易日前：超出旧5日窗口，但仍在用户要求的近一个月内。
+        bars[-10] = (bars[-10][0], 11.0, 9.99, 10.5, 100.0)
         gate = ud._recent_60d_low_gate(bars)
+        self.assertEqual(gate['recentDays'], 20)
         self.assertEqual(gate['status'], 'ok')
         self.assertIs(gate['recentNewLow'], True)
         self.assertIs(gate['eligible'], False)
@@ -39,10 +41,10 @@ class Recent60dLowGateTest(unittest.TestCase):
         self.assertEqual(gate['latestLow'], 9.99)
         self.assertEqual(gate['latestPrevious60dLow'], 10.0)
 
-    def test_break_outside_recent_five_days_does_not_block(self):
-        bars = make_bars()
-        # 第60根距离末端10根；它已进入后续“此前60日”基准，不会在末5日反复触发。
-        bars[60] = (bars[60][0], 11.0, 9.9, 10.5, 100.0)
+    def test_break_outside_recent_twenty_days_does_not_block(self):
+        bars = make_bars(100)
+        # 第70根距离末端30根，已在近20日之外；后续低点基准包含它，不会反复触发。
+        bars[70] = (bars[70][0], 11.0, 9.9, 10.5, 100.0)
         gate = ud._recent_60d_low_gate(bars)
         self.assertEqual(gate['status'], 'ok')
         self.assertIs(gate['recentNewLow'], False)
