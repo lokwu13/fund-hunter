@@ -581,7 +581,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                               {reson.length > 0 ? reson.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}
                               <details open className="rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1.5">
                                 <summary className="cursor-pointer text-[10px] font-semibold text-slate-600">形态观察组 {observation.length}（板块未共振也可展示；形态识别不放宽，资金按形态分级）</summary>
-                                <p className="mt-1 text-[9px] text-slate-500">精选与储备均为观察子层；重大排雷股不在本组。观察原因与形态瑕疵分别展示。</p>
+                                <p className="mt-1 text-[9px] text-slate-500">精选与储备均为观察子层；重大排雷股不在本组。近5个交易日任一日盘中最低价严格跌破此前60日低点者，共振、精选、储备及底部反转统一排除；等于前低不算。观察原因与形态瑕疵分别展示。</p>
                                 <p className="text-[10px] font-semibold text-amber-700 px-2 pt-1 border-t border-slate-100">精选子层 {cherry.length}</p>
                                 {cherry.length > 0 ? cherry.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}
                                 <p className="text-[10px] font-semibold text-slate-600 px-2 pt-1 border-t border-slate-100">储备子层 {reserve.length}</p>
@@ -593,7 +593,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                 <summary className="cursor-pointer text-[10px] font-bold text-teal-800">
                                   底部价格结构观察 {(st.bottomShapeRows || []).length} 只（不计正式入选）
                                 </summary>
-                                <p className="mt-1 text-[9px] text-teal-800">仅列底部资格合格／待核验且未命中一年高位门者；正式底部仍须区间净流入&gt;0且自身估值历史分位≤40%。资格合格不等于即时买点，完整排除记录留在工具栏。</p>
+                                <p className="mt-1 text-[9px] text-teal-800">仅列底部资格合格／待核验且未命中一年高位门、近期60日新低门者；正式底部仍须区间净流入&gt;0且自身估值历史分位≤40%。资格合格不等于即时买点，完整排除记录留在工具栏。</p>
                                 <div className="mt-1 space-y-1.5">
                                   {(st.bottomShapeRows || []).map((w: any) => (
                                     <div key={w.code} className="rounded border border-teal-200 bg-white/80 px-2 py-1.5">

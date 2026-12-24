@@ -47,6 +47,22 @@ export interface AuctionWatchItem {
   error?: string | null;
 }
 
+export interface Recent60dLowGate {
+  status: 'ok' | 'insufficient';
+  recentDays: 5;
+  lookbackDays: 60;
+  asOf: string | null;
+  /** true=严格刷新低点，false=完整样本确认未刷新，null=历史不足待核验。 */
+  recentNewLow: boolean | null;
+  eligible: boolean | null;
+  eventCount: number;
+  latestEventDate?: string | null;
+  latestLow?: number | null;
+  latestPrevious60dLow?: number | null;
+  rule: string;
+  reason: string;
+}
+
 export interface StockItem {
   name: string;
   code: string;
@@ -681,6 +697,13 @@ export interface FundData {
     qualifiedCount?: number;
     fuzzyCount?: number;
     note?: string;
+    recent60dLowRule?: string;
+    droppedByRecent60dLowCount?: number;
+    droppedByRecent60dLow?: Array<Recent60dLowGate & {
+      code: string; name: string; source?: 'pattern_scan' | 'funnel_final_guard' | 'bottom_shape_final_guard';
+    }>;
+    recent60dLowPendingCount?: number;
+    recent60dLowPending?: Array<{ code: string; name: string; reason: string }>;
     recentDailyGapRepair?: {
       asOf: string; recentDays: number; calendarCalls: number; dailyCalls: number;
       compared: number; gapTargets: number; repaired: Record<string, string[]>;
@@ -716,12 +739,14 @@ export interface FundData {
       qualificationStatus: 'eligible' | 'pending' | 'excluded'; qualificationLabel: string;
       eligible: boolean; displayEligible: boolean; formalAdmission: boolean; patternReasons: string[];
       patternEvidence: import('../sections/patternEvidence').PatternEvidence;
+      recent60dLowGate?: Recent60dLowGate;
     }>;
     items: Array<{
       code: string;
       name: string;
       sector: string;
       star?: boolean;
+      recent60dLowGate?: Recent60dLowGate;
       close: number;
       tag: string;
       pattern?: '杯柄型' | '底部平台型' | '底部整理' | '收缩型' | 'VCP收缩型' | '旗形整理' | '平台整理' | '长平台整理';

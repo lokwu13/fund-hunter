@@ -1010,6 +1010,12 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
               <Badge className="bg-violet-600 text-white border-0">共振组 {resonancePatternItems.length}</Badge>
               <Badge variant="outline" className="bg-slate-50 text-slate-600 border-slate-200">形态观察组 {observationPatternItems.length}</Badge>
               <span className="text-slate-400">两组同步于总览第3步；观察不放宽形态识别，资金按形态分级；板块中性/偏弱不隐藏形态，排雷股全组排除。</span>
+              <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-700" title={data.vcpStocks.recent60dLowRule}>
+                60日新低门·剔除 {data.vcpStocks.droppedByRecent60dLowCount ?? 0} 只
+              </Badge>
+              {(data.vcpStocks.recent60dLowPendingCount ?? 0) > 0 && (
+                <span className="text-amber-700">历史不足待核验 {data.vcpStocks.recent60dLowPendingCount} 只</span>
+              )}
             </div>
             {patternDisplayItems.length > 0 ? (
               <div className="overflow-x-auto">

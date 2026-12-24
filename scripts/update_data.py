@@ -3472,6 +3472,18 @@ def build_funnel(data):
     bw_map = {i['sector']: i for i in (data.get('bottomWatch') or {}).get('items') or []}
     scan_map = {i['sector']: i for i in (data.get('sectorScan') or {}).get('items') or []}
     mine_codes = {m['code'] for m in (data.get('mineWatch') or {}).get('items') or []}
+    # 第3步最终防线：即使用户数据块来自旧缓存，也重新用日K核验60日新低。
+    vcp_cache_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  'cache', 'vcp_cache.json')
+    recent_low_daily = (_load_json_cache(vcp_cache_path, {}) or {}).get('stock_daily') or {}
+
+    def _recent_low_for_item(item):
+        rows = recent_low_daily.get(item.get('code')) or []
+        if rows:
+            return _recent_60d_low_gate_from_stock_rows(rows)
+        return item.get('recent60dLowGate') or {
+            'status': 'insufficient', 'recentNewLow': None, 'eligible': None,
+            'reason': '本地日K不可用，60日新低状态待核验', 'rule': RECENT_60D_LOW_RULE}
 
     def _sector_stats(name):
         """sector_history 逐日序列 → (ret20%, 一年价格分位%)（复利近似）。"""
@@ -3769,12 +3781,22 @@ def build_funnel(data):
     step3_rows = []
     step3_excluded = 0
     dropped_by_mine = []
+    dropped_by_recent_low = list(vcp_block.get('droppedByRecent60dLow') or [])
+    recent_low_drop_codes = {r.get('code') for r in dropped_by_recent_low}
     item_by_code = {}
     seen_candidates = set()
     for it in candidate_items:
         if it['code'] in seen_candidates:
             continue
         seen_candidates.add(it['code'])
+        recent_low_gate = _recent_low_for_item(it)
+        if recent_low_gate.get('recentNewLow'):
+            if it['code'] not in recent_low_drop_codes:
+                dropped_by_recent_low.append({'code': it['code'], 'name': it['name'],
+                                              'source': 'funnel_final_guard', **recent_low_gate})
+                recent_low_drop_codes.add(it['code'])
+            step3_excluded += 1
+            continue
         bp = it.get('buyPoint') or {}
         bottom_reversal_defect = bool(it.get('vcpEntryId') == 'bottom_reversal'
                                       and not it.get('dailyTrendPass'))
@@ -3822,7 +3844,7 @@ def build_funnel(data):
                    'observationOrigin': observation_origin,
                    'conceptSectors': concept_sectors, 'matchedCoreSectors': matched_core,
                    'matchedWatchSectors': matched_watch, 'resonanceSector': resonance_sector,
-                   'sectorFit': sector_fit,
+                   'sectorFit': sector_fit, 'recent60dLowGate': recent_low_gate,
                    'patternQuality': decision['patternQuality'], 'patternLabel': decision['patternLabel'],
                    'moneyConfirmation': decision['moneyConfirmation'], **classic, **sector_link})
         item_by_code[it['code']] = it
@@ -3848,6 +3870,7 @@ def build_funnel(data):
                            'track': track, 'displayGroup': display_group,
                            'observationOrigin': observation_origin, 'smartMoneyPosDays': sm_days,
                            'inPool': bool(it.get('inPool')), 'reson': reson,
+                           'recent60dLowGate': recent_low_gate,
                            **sector_link,
                            'patternQuality': decision['patternQuality'], 'patternLabel': decision['patternLabel'],
                            'moneyConfirmation': decision['moneyConfirmation'],
@@ -3887,24 +3910,42 @@ def build_funnel(data):
     vcp_block['resonanceItems'] = [item_by_code[r['code']] for r in step3_rows if r['track'] == 'reson']
     vcp_block['observationItems'] = [item_by_code[r['code']] for r in step3_rows if r['track'] != 'reson']
     vcp_block['droppedByMine'] = dropped_by_mine
+    vcp_block['droppedByRecent60dLow'] = dropped_by_recent_low[:100]
+    vcp_block['droppedByRecent60dLowCount'] = len(dropped_by_recent_low)
+    vcp_block['recent60dLowRule'] = RECENT_60D_LOW_RULE
     vcp_block['displayPolicy'] = {
         'resonance': '仅原items中所属行业或任一真实概念命中第2步核心的形态股；一股多概念完整保留；资格、高亮和数量保持原口径',
-        'observation': 'cherry+reserve；只补回原每组10只上限截断的非共振形态候选，排雷股硬排除',
+        'observation': 'cherry+reserve；只补回原每组10只上限截断的非共振形态候选，排雷股与近期60日新低股硬排除',
         'normalCountsUnchanged': True,
         'mineExcludedFromAllAdmissionGroups': True,
+        'recent60dLowExcludedFromAllAdmissionGroups': True,
     }
-    bottom_shape_rows = [{
-        'code': r['code'], 'name': r['name'], 'sector': r.get('sector'),
-        'star': bool(r.get('star')), 'inPool': bool(r.get('inPool')),
-        'bottomShape': True, 'bottomPattern': '底部整理',
-        'qualificationStatus': r.get('qualificationStatus'),
-        'qualificationLabel': r.get('qualificationLabel'),
-        'eligible': bool(r.get('eligible')), 'formalAdmission': bool(r.get('formalAdmission')),
-        'patternReasons': list(r.get('patternReasons') or []),
-        'patternEvidence': r.get('patternEvidence')}
-        for r in (data.get('vcpStocks') or {}).get('bottomShapeWatch') or []
-        if (r.get('eligible') or r.get('qualificationStatus') in ('eligible', 'pending'))
-        and not (r.get('yearHighExcluded') or (r.get('patternEvidence') or {}).get('yearHighExcluded'))]
+    bottom_shape_rows = []
+    for r in (data.get('vcpStocks') or {}).get('bottomShapeWatch') or []:
+        if not (r.get('eligible') or r.get('qualificationStatus') in ('eligible', 'pending')):
+            continue
+        if r.get('yearHighExcluded') or (r.get('patternEvidence') or {}).get('yearHighExcluded'):
+            continue
+        recent_low_gate = _recent_low_for_item(r)
+        if recent_low_gate.get('recentNewLow'):
+            if r['code'] not in recent_low_drop_codes:
+                dropped_by_recent_low.append({'code': r['code'], 'name': r['name'],
+                                              'source': 'bottom_shape_final_guard', **recent_low_gate})
+                recent_low_drop_codes.add(r['code'])
+            continue
+        bottom_shape_rows.append({
+            'code': r['code'], 'name': r['name'], 'sector': r.get('sector'),
+            'star': bool(r.get('star')), 'inPool': bool(r.get('inPool')),
+            'bottomShape': True, 'bottomPattern': '底部整理',
+            'qualificationStatus': r.get('qualificationStatus'),
+            'qualificationLabel': r.get('qualificationLabel'),
+            'eligible': bool(r.get('eligible')), 'formalAdmission': bool(r.get('formalAdmission')),
+            'recent60dLowGate': recent_low_gate,
+            'patternReasons': list(r.get('patternReasons') or []),
+            'patternEvidence': r.get('patternEvidence')})
+    # 底部观察也可能新增排除记录，写回时以最终去重名单为准。
+    vcp_block['droppedByRecent60dLow'] = dropped_by_recent_low[:100]
+    vcp_block['droppedByRecent60dLowCount'] = len(dropped_by_recent_low)
     bottom_eligible = sum(r['qualificationStatus'] == 'eligible' or r['eligible'] for r in bottom_shape_rows)
     bottom_pending = sum(r['qualificationStatus'] == 'pending' for r in bottom_shape_rows)
     bottom_reversal_count = sum(r.get('patternQuality') == 'bottom_reversal' for r in step3_rows)
@@ -3915,12 +3956,14 @@ def build_funnel(data):
                if step3_rows else '今日无形态合格入选股')
               + (f"；底部反转VCP {bottom_reversal_count}只（只入储备）" if bottom_reversal_count else '')
               + f"；底部资格合格{bottom_eligible}只/待核验{bottom_pending}只"
-                '（不额外计入形态入选，资格合格≠即时买点）')
+                '（不额外计入形态入选，资格合格≠即时买点）'
+              + f"；近5日刷新60日低点剔除{len(dropped_by_recent_low)}只")
     guide3 = ('共振组只含原正常名单中所属行业或任一真实概念命中第2步核心的个股；一股多概念完整保留；观察板块与截断补回候选均不得新增reson。'
               '非共振精选：strict/low_vol_tight VCP或杯柄需6/10天；无瑕疵平台/底部需完整区间净流入>0且4/10天；无瑕疵旗形需6/10天。'
               'fixed_base仅标固定区间收缩，不升精选；底部反转VCP须三段20%/12%/9%上限内收紧、完整底部资金与估值确认，永远只入储备；日线未严格多头再标瑕疵且不得进入无瑕疵共振。'
               '板块中性/偏弱只影响sectorLink说明，不隐藏形态，也不作为重大排雷。'
-              '重大排雷股全组硬排除。bottomShapeRows只保留底部资格合格/待核验且未命中一年高位门者，详细bottomShapeWatch仍保留全部原始观察；资格合格不等于即时买点。')
+              + RECENT_60D_LOW_RULE + '历史不足只标待核验，不冒充通过；固定个股和高股息独立榜不适用此形态门。'
+              '重大排雷股全组硬排除。bottomShapeRows只保留底部资格合格/待核验且未命中一年高位门和近期60日新低门者，其余详细观察仍保留；资格合格不等于即时买点。')
 
     # ── 第4步 排雷（范围=第2步核心/观察龙头∪第3步入围及被排除者∪持仓观察股）──
     scope = {l['code'] for r in step2_rows + observation_rows for l in r['leaders'] if l.get('code')} \
@@ -3971,7 +4014,7 @@ def build_funnel(data):
                  '被卡掉的积聚/启动板块在 dropped 字段如实列出；rows仅原严格核心，observationRows独立收 dropped、形态合格且net20/net10有正证据、同日期dualAxes趋势补漏，均linkEligible=false，短线只作风险。'
                  '→3个股形态分共振组与形态观察组：🔗共振=原items中第2步核心板块；fixed_base标固定区间收缩且不升精选，strict/low_vol_tight VCP或杯柄仍需近10缓存日主力净流入≥6天；'
                  '无瑕疵平台/底部另须完整区间净流入>0且≥4天，无瑕疵旗形≥6天；track/reserveReasons/defects分别记录子层、观察原因与具体瑕疵。'
-                 '板块中性/偏弱只影响sectorLink说明，不隐藏形态；重大排雷股从正常、模糊和观察展示统一排除；bottomShapeRows仅底部资格合格/待核验且未命中一年高位门，资格合格不等于即时买点。'
+                 '板块中性/偏弱只影响sectorLink说明，不隐藏形态；重大排雷股从正常、模糊和观察展示统一排除；近5个交易日任一日盘中最低价严格跌破此前60个交易日最低点者，由扫描端和漏斗日K复核双重排除，覆盖共振、精选、储备、底部反转及底部结构观察，等于前低不算，历史不足标待核验；固定个股与高股息独立榜不适用；bottomShapeRows仅底部资格合格/待核验且未命中一年高位门和近期60日新低门，资格合格不等于即时买点。'
                  '高股息防御按六宽基自身新鲜当周动态Wilder RSI6严格<20逐指数开门；每榜只取本指数成分正TTM股息率原始值降序前10，20整不触发，不做全市场混排或行业概念分组，也不叠加形态、位置、估值分位、缩量、均线、市值或资金流门。'
                  '→4排雷（范围=第2步核心/观察龙头∪第3步入围及排雷排除股∪持仓观察股，复用mineWatch缓存）。'
                  '状态灯🟢可看/🟡谨慎/🔴停；窗口🔴时下级全部降级为观察但绝不隐藏。'),
@@ -6261,6 +6304,65 @@ def _vcp_append_rows(old_rows, new_rows, max_len=300):
     out = list(old_rows) + [r for r in new_rows if r[0] not in seen]
     out.sort()
     return out[-max_len:]
+
+
+RECENT_60D_LOW_RECENT_DAYS = 5
+RECENT_60D_LOW_LOOKBACK_DAYS = 60
+RECENT_60D_LOW_RULE = ('近5个交易日内，任一日盘中最低价严格低于其此前60个交易日最低价，'
+                       '即排除出漏斗第3步全部形态组及底部结构观察；等于前低不算刷新。')
+
+
+def _recent_60d_low_gate(bars, recent_days=RECENT_60D_LOW_RECENT_DAYS,
+                         lookback_days=RECENT_60D_LOW_LOOKBACK_DAYS):
+    """检查最近窗口是否刷新此前60日盘中低点；bars=(date, high, low, close, vol)。
+
+    只使用每个候选日当时已经可见的历史，不用后续行情倒推。历史不足时仍排除
+    已能确认的新低，其余返回None（待核验），不伪造“已安全通过”。
+    """
+    ordered = sorted((b for b in bars if b and len(b) >= 3), key=lambda b: str(b[0]))
+    events = []
+    checked_dates = []
+    first = max(lookback_days, len(ordered) - recent_days)
+    for i in range(first, len(ordered)):
+        try:
+            low = float(ordered[i][2])
+            previous = [float(b[2]) for b in ordered[i - lookback_days:i]]
+        except (TypeError, ValueError):
+            continue
+        if low <= 0 or len(previous) != lookback_days or any(v <= 0 for v in previous):
+            continue
+        previous_low = min(previous)
+        checked_dates.append(str(ordered[i][0]))
+        if low < previous_low:
+            events.append({'date': str(ordered[i][0]), 'low': low,
+                           'previous60dLow': previous_low,
+                           'breakPct': round((low / previous_low - 1) * 100, 3)})
+    expected_dates = [str(b[0]) for b in ordered[-recent_days:]]
+    sufficient = len(ordered) >= lookback_days + recent_days and checked_dates == expected_dates
+    recent_new_low = True if events else (False if sufficient else None)
+    latest = events[-1] if events else None
+    return {
+        'status': 'ok' if sufficient else 'insufficient',
+        'recentDays': recent_days, 'lookbackDays': lookback_days,
+        'asOf': str(ordered[-1][0]) if ordered else None,
+        'recentNewLow': recent_new_low,
+        'eligible': False if events else (True if sufficient else None),
+        'eventCount': len(events), 'events': events,
+        'latestEventDate': latest.get('date') if latest else None,
+        'latestLow': latest.get('low') if latest else None,
+        'latestPrevious60dLow': latest.get('previous60dLow') if latest else None,
+        'rule': RECENT_60D_LOW_RULE,
+        'reason': (f"{latest['date']}盘中最低{latest['low']:g}，跌破此前60日低点"
+                   f"{latest['previous60dLow']:g}" if latest else
+                   ('近5个交易日未刷新此前60日盘中低点' if sufficient else
+                    '历史或近期低点字段不足，60日新低状态待核验；已能确认的新低仍会排除')),
+    }
+
+
+def _recent_60d_low_gate_from_stock_rows(rows):
+    """vcp_cache原始行=(date, close, high, low, vol)，与扫描端统一转换。"""
+    bars = [(r[0], r[2], r[3], r[1], r[4]) for r in rows or [] if r and len(r) >= 5]
+    return _recent_60d_low_gate(bars)
 
 
 def fetch_vcp_watch(pro, trade_date, data):
@@ -10682,6 +10784,8 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
         dropped_vcp_daily_trend = []
         dropped_vcp_gestation = []
         dropped_pattern_evidence = []
+        dropped_recent_60d_low = []
+        recent_60d_low_pending = []
         bottom_shape_watch = []
         pattern_mf_cache = c.get('patternMoneyflow') or {}
         pattern_val_cache = c.get('stockValuationHistory') or {}
@@ -10693,6 +10797,16 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                 if len(rows) < 60:
                     continue
                 bars = [(r[0], r[2], r[3], r[1], r[4]) for r in rows]  # (date, high, low, close, vol)
+                recent_low_gate = _recent_60d_low_gate(bars)
+                if recent_low_gate['recentNewLow']:
+                    dropped_recent_60d_low.append({
+                        'code': code, 'name': info.get(code, {}).get('name', code),
+                        'source': 'pattern_scan', **recent_low_gate})
+                    continue
+                if recent_low_gate['status'] != 'ok':
+                    recent_60d_low_pending.append({
+                        'code': code, 'name': info.get(code, {}).get('name', code),
+                        'reason': recent_low_gate['reason']})
                 # 任务97只硬删已确认空头；未知不冒充MA通过，沿用各形态原有数据审慎门。
                 weekly_ma = _cup_weekly_trend(bars)
                 weekly_ma_gate = _weekly_ma150_200_display_gate(weekly_ma)
@@ -10806,6 +10920,7 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                         'eligible': bottom['eligible'], 'displayEligible': bottom['displayEligible'],
                         'formalAdmission': bottom['formalAdmission'],
                         'histPct': hist_pct, 'distHigh250': dist_high250, 'yearHighExcluded': bool(ext_high),
+                        'recent60dLowGate': recent_low_gate,
                         'patternReasons': bottom['patternReasons'],
                         'patternEvidence': bottom})
                 for evidence in (plat, bottom):
@@ -10995,6 +11110,7 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                               'name': info.get(code, {}).get('name', code),
                               'sector': sec, 'star': meta['star'],
                               'inPool': bool(meta.get('inPool')),
+                              'recent60dLowGate': recent_low_gate,
                               'close': round(close, 2), 'tag': tag,
                               'pattern': pattern,
                               'platform': main_lv if pattern in ('平台整理', '底部整理') else plat,
@@ -11093,9 +11209,15 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
             'droppedByVcpGestationCount': len(dropped_vcp_gestation),
             'droppedByPatternEvidence': dropped_pattern_evidence[:100],
             'droppedByPatternEvidenceCount': len(dropped_pattern_evidence),
+            'droppedByRecent60dLow': dropped_recent_60d_low[:100],
+            'droppedByRecent60dLowCount': len(dropped_recent_60d_low),
+            'recent60dLowPending': recent_60d_low_pending[:100],
+            'recent60dLowPendingCount': len(recent_60d_low_pending),
+            'recent60dLowRule': RECENT_60D_LOW_RULE,
             'recentDailyGapRepair': gap_report,
             'scanScope': scan_scope,
             'note': f'池=沪深300∪中证500∪上证50(中证50)∪创业板50∪科创50∪中证1000 成分全覆盖（index_weight周五刷新）∩总市值≥180亿（daily_basic口径，随成分周更；2026-12-15由250亿放宽，仅个股形态精扫，高股息规则不变）；精扫=池内全部成分股+持仓观察股(★点名纳入,不受池限)（2026-10-01晚用户指令：由"积聚/信号板块龙头"扩为指数成分全覆盖，当前口径={scan_scope}）；'
+                    '统一60日新低硬门=近5个交易日内，任一日盘中最低价严格低于其此前60个交易日最低价，即在任何形态识别之前排除，覆盖共振、精选、储备、底部反转VCP及底部结构观察；等于前低不算；历史不足标待核验，不伪造安全通过，已能确认的新低仍排除；固定个股与高股息独立榜不套用本形态门；'
                     '近期日线缺口修复=每晚一次trade_cal获取最近20个真实开市日，本地比对后仅对缺日股票调用daily回补，按日期合并去重；失败保留旧数据并写入recentDailyGapRepair.pending，不以其它来源冒充生产修复；'
                     '形态口径（任务112统一平台/底部证据门，保留任务97周MA状态门）：'
                     '全部形态先查最近已完成周MA150/200：MA150<MA200为明确空头，直接从形态精扫及漏斗第3步剔除，不再作为fuzzy瑕疵展示；MA150=MA200不被本门硬删，仍按原周MA未多头fuzzy；MA150>MA200不因此误杀；不足200根完成周或均线缺失不伪造MA安全通过，沿用各形态原有数据审慎门（杯柄仍拒绝不足）；本门不看价格与均线关系、不新增MA50条件，既有周BOLL深度回踩包容与有效破位门不变；'
