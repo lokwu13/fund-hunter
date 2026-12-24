@@ -729,6 +729,9 @@ export interface FundData {
     droppedByPatternEvidenceCount?: number;
     droppedByPatternEvidence?: Array<{
       code: string; name: string; pattern: string; reasons: string[];
+      gate?: 'pattern_evidence' | 'year_high';
+      qualificationStatus?: 'eligible' | 'pending' | 'excluded';
+      histPct?: number | null; distHigh250?: number | null;
       moneyflowCoveragePct?: number; intervalNetInflow?: number | null; valuationScorePct?: number | null;
     }>;
     bottomShapeWatchCount?: number;

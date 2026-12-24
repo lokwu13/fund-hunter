@@ -1303,7 +1303,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                 <div className="mt-2 space-y-1 text-[10px] text-amber-800">
                   {data.vcpStocks.droppedByPatternEvidence!.map((d, i) => (
                     <p key={`${d.code}-${d.pattern}-${i}`}>
-                      {d.name}·{d.pattern}：{d.reasons.join('；')}；净流入{d.intervalNetInflow ?? '—'}亿·覆盖{d.moneyflowCoveragePct ?? 0}%{d.valuationScorePct != null ? `·估值分位${d.valuationScorePct}%` : ''}
+                      {d.name}·{d.pattern}·{d.gate === 'year_high' ? '仅位置门排除' : '证据门未通过'}：{d.reasons.join('；')}；净流入{d.intervalNetInflow ?? '—'}亿·覆盖{d.moneyflowCoveragePct ?? 0}%{d.valuationScorePct != null ? `·估值分位${d.valuationScorePct}%` : ''}
                     </p>
                   ))}
                 </div>

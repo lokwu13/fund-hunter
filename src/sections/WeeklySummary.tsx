@@ -603,6 +603,11 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                         <span className="text-xs font-semibold text-slate-800">{w.name}</span>
                                         <Badge className="text-[9px] h-4 px-1 border-0 bg-teal-600 text-white">底部形态观察</Badge>
                                         <Badge className={`text-[9px] h-4 px-1 border-0 ${w.formalAdmission ? 'bg-emerald-600 text-white' : w.qualificationStatus === 'pending' ? 'bg-slate-500 text-white' : 'bg-amber-500 text-white'}`}>{w.qualificationLabel}</Badge>
+                                        {w.classicScore != null && (
+                                          <Badge variant="outline" title={w.classicNote} className={`text-[9px] h-4 px-1 ${w.classicScore >= 85 ? 'border-emerald-200 text-emerald-700 bg-emerald-50' : 'border-slate-200 text-slate-600 bg-slate-50'}`}>
+                                            {w.classicLabel}·{w.classicScore}
+                                          </Badge>
+                                        )}
                                         {auctionBadge(w.auctionWatch)}
                                       </div>
                                       <p className="mt-1 text-[10px] text-slate-600">{patternEvidenceText(w.patternEvidence)}</p>

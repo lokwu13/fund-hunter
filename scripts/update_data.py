@@ -3350,11 +3350,65 @@ def _classic_low_vol_vcp_assessment(item, low):
     return _classic_finish(item, components)
 
 
+def _classic_bottom_assessment(item):
+    """底部孕育经典度：持续吸筹/量缩/枢轴就绪用于排序，不改变任何入选硬门。"""
+    evidence = item.get('patternEvidence') or {}
+    if evidence.get('type') != '底部整理':
+        return None
+    components = []
+    structure = evidence.get('weeklyStructure')
+    structure_score = {'weekly_flat': 15, 'multi_bottom': 12, 'higher_lows': 10}.get(structure, 0)
+    _classic_component(components, 'weeklyStructure', '周线底部结构', structure_score, 15,
+                       f"{evidence.get('weeklyStructureLabel') or '结构缺失'}；长期走平优先，多重底/抬升低点保留")
+    amplitude = _classic_number(evidence.get('amplitude'))
+    amplitude_score = (15 if amplitude is not None and amplitude <= 30 else
+                       10 if amplitude is not None and amplitude <= 40 else
+                       6 if amplitude is not None and amplitude <= 45 else 0)
+    _classic_component(components, 'bottomAmplitude', '底部振幅', amplitude_score, 15,
+                       f"振幅{amplitude:.2f}%；30%以内更紧，45%硬门不变" if amplitude is not None else '振幅证据缺失')
+    drift = abs(_classic_number(evidence.get('drift')) or 999)
+    slope = abs(_classic_number(evidence.get('trendSlopePct')) or 999)
+    flat_score = 10 if drift <= 8 and slope <= 10 else (6 if drift <= 15 and slope <= 20 else 0)
+    _classic_component(components, 'weeklyFlat', '长期走平', flat_score, 10,
+                       f"首末漂移{evidence.get('drift')}%、回归{evidence.get('trendSlopePct')}%；原15%/20%硬门不变")
+    volume_ratio = _classic_number(evidence.get('volumeLastToFirst'))
+    volume_score = (20 if volume_ratio is not None and volume_ratio <= 0.80 else
+                    16 if volume_ratio is not None and volume_ratio < 1 else
+                    9 if volume_ratio is not None and volume_ratio <= 1.15 else 0)
+    _classic_component(components, 'bottomVolume', '底部总体量缩', volume_score, 20,
+                       f"末/首1/3均量比{volume_ratio:.3f}；<1为量缩，仅排序不新增硬门"
+                       if volume_ratio is not None else '首末均量证据缺失')
+    positive_ratio = _classic_number(evidence.get('moneyflowPositiveRatioPct'))
+    covered_days = evidence.get('moneyflowCoveredDays')
+    complete = covered_days == evidence.get('moneyflowDays') and evidence.get('moneyflowDays', 0) > 0
+    positive_days = evidence.get('moneyflowPositiveDays')
+    total_days = evidence.get('moneyflowDays')
+    persistence_score = (15 if complete and positive_ratio is not None and positive_ratio >= 55 else
+                         12 if complete and positive_ratio is not None and positive_ratio >= 50 else
+                         6 if complete else 0)
+    _classic_component(components, 'moneyflowPersistence', '区间吸筹持续性', persistence_score, 15,
+                       f"已覆盖{covered_days}/{total_days}日，其中净流入{positive_days}日（占已覆盖{positive_ratio}%）；累计>0原硬门不变"
+                       if positive_ratio is not None else '区间流入天数证据缺失')
+    recent_pass = evidence.get('moneyflowRecent20Pass') is True
+    recent_days = evidence.get('moneyflowRecent20PositiveDays')
+    recent_covered = evidence.get('moneyflowRecent20CoveredDays')
+    recent_total = evidence.get('moneyflowRecent20Days')
+    recent_net = _classic_number(evidence.get('moneyflowRecent20NetInflow'))
+    recent_score = (10 if recent_pass and (recent_days or 0) >= 10 else 7 if recent_pass else 0)
+    _classic_component(components, 'recentMoneyflow', '近20日资金延续', recent_score, 10,
+                       f"近20日覆盖{recent_covered}/{recent_total}日、净流入{recent_days}日、累计{recent_net}亿元；缺失不当作0"
+                       if recent_net is not None else '近20日资金证据缺失')
+    _classic_distance_component(components, item, evidence, 15)
+    return _classic_finish(item, components)
+
+
 def _classic_pattern_assessment(item):
-    """仅处理已识别的杯柄/VCP；不补造缺失结构，不使用任何未来数据。"""
+    """处理已识别的杯柄/VCP/底部；不补造缺失结构，不使用任何未来数据。"""
     pattern = item.get('pattern')
     if pattern == '杯柄型':
         return _classic_cup_assessment(item)
+    if pattern == '底部整理':
+        return _classic_bottom_assessment(item)
     if pattern != 'VCP收缩型':
         return None
     entry = item.get('vcpEntryId')
@@ -3973,7 +4027,12 @@ def build_funnel(data):
             'eligible': bool(r.get('eligible')), 'formalAdmission': bool(r.get('formalAdmission')),
             'recent60dLowGate': recent_low_gate,
             'patternReasons': list(r.get('patternReasons') or []),
-            'patternEvidence': r.get('patternEvidence')})
+            'patternEvidence': r.get('patternEvidence'),
+            'classicScore': r.get('classicScore'), 'classicLabel': r.get('classicLabel'),
+            'classicNote': r.get('classicNote'), 'classicComponents': r.get('classicComponents'),
+            'futureDataUsed': False})
+    # 仅在底部观察层内部优先展示证据更完整的吸筹/量缩结构，不增删任何股票。
+    bottom_shape_rows.sort(key=lambda r: (-(r.get('classicScore') or 0), r['code']))
     # 底部观察也可能新增排除记录，写回时以最终去重名单为准。
     vcp_block['droppedByRecent60dLow'] = dropped_by_recent_low[:100]
     vcp_block['droppedByRecent60dLowCount'] = len(dropped_by_recent_low)
@@ -3988,7 +4047,7 @@ def build_funnel(data):
               + (f"；底部反转VCP {bottom_reversal_count}只（只入储备）" if bottom_reversal_count else '')
               + f"；底部资格合格{bottom_eligible}只/待核验{bottom_pending}只"
                 '（不额外计入形态入选，资格合格≠即时买点）'
-              + f"；近5日刷新60日低点剔除{len(dropped_by_recent_low)}只")
+              + f"；近20日刷新60日低点剔除{len(dropped_by_recent_low)}只")
     guide3 = ('共振组只含原正常名单中所属行业或任一真实概念命中第2步核心的个股；一股多概念完整保留；观察板块与截断补回候选均不得新增reson。'
               '非共振精选：strict/low_vol_tight VCP或杯柄需6/10天；无瑕疵平台/底部需完整区间净流入>0且4/10天；无瑕疵旗形需6/10天。'
               'fixed_base仅标固定区间收缩，不升精选；底部反转VCP须三段20%/12%/9%上限内收紧、完整底部资金与估值确认，永远只入储备；日线未严格多头再标瑕疵且不得进入无瑕疵共振。'
@@ -8637,25 +8696,59 @@ def _platform_price_pattern(bars):
 
 
 def _pattern_moneyflow_evidence(candidate, bars, flows):
-    """ 区间每日主力净流入必须完整覆盖且累计>0；资金只是必要门，不补救价格结构。 """
+    """区间每日主力净流入必须完整覆盖且累计>0；补充持续性与近20日证据，不新增硬门。"""
     if not candidate:
         return None
     out = dict(candidate)
     days = [b[0] for b in bars[-candidate['days']:]]
     values = [(flows or {}).get(date) for date in days]
-    covered = sum(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values)
-    net = sum(v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)) if covered else None
+    valid_values = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    covered = len(valid_values)
+    net = sum(valid_values) if covered else None
     complete = bool(days) and covered == len(days)
     passed = bool(complete and net is not None and net > 0)
+    recent = values[-20:]
+    recent_valid = [v for v in recent if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    recent_net = sum(recent_valid) if recent_valid else None
+    recent_complete = bool(recent) and len(recent_valid) == len(recent)
     out.update({'moneyflowStart': days[0] if days else None,
                 'moneyflowEnd': days[-1] if days else None,
                 'moneyflowDays': len(days), 'moneyflowCoveredDays': covered,
                 'moneyflowCoveragePct': round(covered / len(days) * 100, 2) if days else 0,
                 'intervalNetInflow': round(net, 4) if net is not None else None,
                 'moneyflowUnit': '亿元', 'moneyflowPass': passed,
+                'moneyflowPositiveDays': sum(v > 0 for v in valid_values),
+                'moneyflowPositiveRatioPct': round(sum(v > 0 for v in valid_values) / covered * 100, 2) if covered else None,
+                'moneyflowRecent20Days': len(recent),
+                'moneyflowRecent20CoveredDays': len(recent_valid),
+                'moneyflowRecent20PositiveDays': sum(v > 0 for v in recent_valid),
+                'moneyflowRecent20NetInflow': round(recent_net, 4) if recent_net is not None else None,
+                'moneyflowRecent20Complete': recent_complete,
+                'moneyflowRecent20Pass': bool(recent_complete and recent_net is not None and recent_net > 0),
                 'moneyflowReason': ('区间累计净流入>0' if passed else
                                     ('资金历史覆盖不足' if not complete else '区间累计净流入未大于0'))})
     return out
+
+
+def _bottom_volume_evidence(candidate, bars):
+    """底部区间首/末各约1/3均量比；只衡量总体量缩，绝不要求每日单调缩量。"""
+    if not candidate or not candidate.get('days'):
+        return {}
+    window = list(bars[-candidate['days']:])
+    segment = len(window) // 3
+    if segment < 5:
+        return {'volumeEvidenceStatus': 'insufficient', 'volumeLastToFirst': None,
+                'volumeContracted': None}
+    first, last = window[:segment], window[-segment:]
+    first_avg = sum(b[4] for b in first) / segment
+    last_avg = sum(b[4] for b in last) / segment
+    ratio = last_avg / first_avg if first_avg > 0 else None
+    return {'volumeEvidenceStatus': 'ok' if ratio is not None else 'insufficient',
+            'volumeFirstDays': segment, 'volumeLastDays': segment,
+            'volumeFirstAvg': round(first_avg, 4), 'volumeLastAvg': round(last_avg, 4),
+            'volumeLastToFirst': round(ratio, 4) if ratio is not None else None,
+            'volumeContracted': bool(ratio is not None and ratio < 1),
+            'volumeEvidenceNote': '末1/3均量/首1/3均量；<1为总体量缩，仅用于证据与经典度排序，不是新增入选硬门'}
 
 
 def _bottom_weekly_price_pattern(bars):
@@ -8772,6 +8865,7 @@ def _apply_bottom_eligibility(candidate, bars, flows, valuation_history):
     out = _pattern_moneyflow_evidence(candidate, bars, flows)
     valuation = _stock_valuation_evidence(valuation_history, bars[-1][0])
     out.update(valuation)
+    out.update(_bottom_volume_evidence(candidate, bars))
     reasons = []
     if not out['moneyflowPass']:
         reasons.append(out['moneyflowReason'])
@@ -8790,6 +8884,10 @@ def _apply_bottom_eligibility(candidate, bars, flows, valuation_history):
                                '底部形态观察·资格待核验' if status == 'pending' else
                                '底部形态观察·资格排除'),
         'patternReasons': reasons or ['周线底部结构、区间资金与个股历史估值全部通过']})
+    # 浙江鼎力类“长期走平+持续吸筹+缩量+临近枢轴”只影响同类排序；资格与高位门原样保留。
+    out['setupQuality'] = _classic_bottom_assessment({
+        'pattern': '底部整理', 'patternEvidence': out, 'defects': [],
+        'buyPoint': {'distanceToPivotPct': out.get('distPct')}})
     return out
 
 
@@ -10924,6 +11022,8 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                     mf_rows = (pattern_mf_cache.get('rows') or {}).get(code) or {}
                     if not mf_rows or max(mf_rows) < eff:
                         pattern_mf_cache = _update_pattern_moneyflow_cache(pro, eff, [code])
+                        # 更新函数内部虽已落盘，最终save_cache(c)前必须同步主对象，否则旧c会覆盖新结果。
+                        c['patternMoneyflow'] = pattern_mf_cache
                     flows = (pattern_mf_cache.get('rows') or {}).get(code) or {}
                 plat = _apply_platform_eligibility(platform_structure, bars, flows)
                 valuation_rows = {}
@@ -10931,6 +11031,8 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                     latest = ((pattern_val_cache.get('latest') or {}).get(code) or {}).get('tradeDate', '')
                     if latest < eff:
                         pattern_val_cache = _update_stock_valuation_cache(pro, eff, [code])
+                        # 与资金缓存相同：保留到主c，避免日终旧对象回写造成证据日期倒退。
+                        c['stockValuationHistory'] = pattern_val_cache
                     valuation_rows = (pattern_val_cache.get('rows') or {}).get(code) or {}
                 bottom = _apply_bottom_eligibility(bottom_structure, bars, flows, valuation_rows)
                 bottom_reversal_lv = _apply_bottom_reversal_eligibility(
@@ -10954,12 +11056,14 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                         'histPct': hist_pct, 'distHigh250': dist_high250, 'yearHighExcluded': bool(ext_high),
                         'recent60dLowGate': recent_low_gate,
                         'patternReasons': bottom['patternReasons'],
-                        'patternEvidence': bottom})
+                        'patternEvidence': bottom,
+                        **(bottom.get('setupQuality') or {})})
                 for evidence in (plat, bottom):
                     if evidence and not evidence.get('displayEligible'):
                         dropped_pattern_evidence.append({
                             'code': code, 'name': info.get(code, {}).get('name', code),
                             'pattern': evidence['type'], 'reasons': evidence.get('patternReasons') or [],
+                            'gate': 'pattern_evidence',
                             'moneyflowCoveragePct': evidence.get('moneyflowCoveragePct'),
                             'intervalNetInflow': evidence.get('intervalNetInflow'),
                             'valuationScorePct': evidence.get('valuationScorePct')})
@@ -10968,8 +11072,11 @@ def fetch_vcp_stocks(pro, trade_date, data, today_map):
                         if evidence and evidence.get('displayEligible'):
                             dropped_pattern_evidence.append({
                                 'code': code, 'name': info.get(code, {}).get('name', code),
-                                'pattern': evidence['type'],
-                                'reasons': [f'一年分位{hist_pct:.1f}%、距一年高点{dist_high250:.1f}%，触发平台高位门'],
+                                'pattern': evidence['type'], 'gate': 'year_high',
+                                'qualificationStatus': evidence.get('qualificationStatus'),
+                                'histPct': round(hist_pct, 2) if hist_pct is not None else None,
+                                'distHigh250': round(dist_high250, 2),
+                                'reasons': [f'一年分位{hist_pct:.1f}%、距一年高点{dist_high250:.1f}%，触发平台/底部正式展示位置门；不否定已通过的周线结构、资金或估值证据'],
                                 'moneyflowCoveragePct': evidence.get('moneyflowCoveragePct'),
                                 'intervalNetInflow': evidence.get('intervalNetInflow'),
                                 'valuationScorePct': evidence.get('valuationScorePct')})

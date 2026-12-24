@@ -120,6 +120,83 @@
         "note": "实时快照用于核验用户所述突破；当日完整日线尚未进入生产缓存。"
       },
       "usage": "作为底部反转型VCP结构比对标准卡；原硬门拦截证据继续保留，新独立入口只在同一识别日的正式周线底部、完整区间资金和自身估值共同确认后承接；日线未严格多头保留瑕疵，只入储备。公开分类等待真实nightly，不用回放结果替代。"
+    },
+    {
+      "id": "BOTTOM-603338-20261204",
+      "code": "603338.SH",
+      "name": "浙江鼎力",
+      "dateRange": "20260720~20261204",
+      "asOf": "20261204",
+      "userLabel": "长期周线走平、总体量缩、区间吸筹、临近枢轴的底部结构参考卡",
+      "structuralCategory": "底部整理",
+      "currentSystemCategory": "底部整理",
+      "currentSystemStatus": "历史结构观察样本；不是当前入围或固定股票池，20261223回放终点突破事件已到期",
+      "calibrationEvidence": {
+        "weeks": 20,
+        "completeTradingDays": 92,
+        "amplitudePct": 27.9,
+        "driftPct": 6.14,
+        "trendSlopePct": 1.9572,
+        "weeklyStructure": "weekly_flat",
+        "pivot": 62.3,
+        "distToPivotPct": 3.0,
+        "invalidation": 48.71,
+        "volumeLastToFirst": 0.6067,
+        "recognitionCacheMoneyflow": {
+          "coveredDays": 84,
+          "expectedDays": 92,
+          "coveragePct": 91.3,
+          "positiveDays": 42,
+          "positiveRatioPct": 50.0,
+          "intervalNetInflow": 2.5818,
+          "unit": "亿元",
+          "recent20CoveredDays": 12,
+          "recent20Complete": false,
+          "formalAdmissionInReplay": false,
+          "note": "12月4日远端缓存复现了资金停在11月20日的局部覆盖；只验证价格结构、缺失语义和突破，绝不把局部资金冒充完整正式资格。"
+        },
+        "historicalPageSnapshot": {
+          "moneyflowCoveredDays": 92,
+          "moneyflowExpectedDays": 92,
+          "intervalNetInflow": 2.7819,
+          "unit": "亿元",
+          "peTtm": 16.1865,
+          "pePercentilePct": 30.303,
+          "pb": 2.4769,
+          "pbPercentilePct": 18.1818,
+          "dualMeanPercentilePct": 24.2424,
+          "valuationSamples": 132,
+          "note": "这是旧页面同一形态锚点的完整资金/估值证据，与上述12月4日局部缓存回放分开记录，不倒填逐日资金。"
+        }
+      },
+      "yearHighGate": {
+        "histPct": 94.8,
+        "distHigh250Pct": -3.6,
+        "excludedFromFormalItems": true,
+        "note": "旧页面中底部资金与估值资格通过，但一年位置门独立排除；两个门不得混为同一结论。"
+      },
+      "breakoutReview": {
+        "referenceHigh": 62.75,
+        "referenceDate": "20251210",
+        "referenceSamples": 250,
+        "notBreakout": {
+          "date": "20261207",
+          "high": 62.5,
+          "close": 62.25,
+          "reason": "最高62.50未超过参考高62.75，收盘62.25也未站上62.30枢轴。"
+        },
+        "firstBreakout": {
+          "date": "20261208",
+          "high": 63.18,
+          "close": 62.93,
+          "definition": "孕育结束后首个盘中最高价>62.75且收盘价>62.30的交易日"
+        },
+        "exitDate": "20261222",
+        "activeAt20261223": false,
+        "source": "iFinD ifind_get_price（不复权日线），as of 2026-12-23",
+        "note": "突破日age=0，之后第10个交易日退出；12月23日active=None是正常到期，不是没有识别。"
+      },
+      "usage": "作为底部结构、资金持续性、总体量缩和突破生命周期的PIT校准样本；只加强同类结构证据与同层排序，不加入固定股票池，不为603338设置代码特判，不保证收益，也不以突破后走势反推放宽硬门。"
     }
   ],
   "observationOnly": [

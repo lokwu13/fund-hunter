@@ -46,11 +46,12 @@ jobs:
         id: guard
         run: |
           TODAY=$(TZ=Asia/Shanghai date +'%Y-%m-%d')
-          if grep -q "$TODAY" public/fund_data.json; then
-            echo "Data for $TODAY already present, skipping fetch."
+          # 只比较主数据updateTime；auctionWatch等子模块可能已有今天日期，不能代替行情主数据。
+          if python scripts/daily_guard.py public/fund_data.json "$TODAY"; then
+            echo "Main market data for $TODAY already present, skipping fetch."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Data for $TODAY missing, will fetch."
+            echo "Main market data for $TODAY missing or stale, will fetch."
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 

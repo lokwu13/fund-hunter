@@ -14,6 +14,22 @@ export interface PatternEvidence {
   moneyflowCoveredDays?: number;
   moneyflowDays?: number;
   moneyflowPass?: boolean;
+  moneyflowPositiveDays?: number;
+  moneyflowPositiveRatioPct?: number | null;
+  moneyflowRecent20Days?: number;
+  moneyflowRecent20CoveredDays?: number;
+  moneyflowRecent20PositiveDays?: number;
+  moneyflowRecent20NetInflow?: number | null;
+  moneyflowRecent20Complete?: boolean;
+  moneyflowRecent20Pass?: boolean;
+  volumeEvidenceStatus?: 'ok' | 'insufficient';
+  volumeFirstDays?: number;
+  volumeLastDays?: number;
+  volumeFirstAvg?: number;
+  volumeLastAvg?: number;
+  volumeLastToFirst?: number | null;
+  volumeContracted?: boolean | null;
+  volumeEvidenceNote?: string;
   valuationPass?: boolean;
   valuationBasis?: 'dual' | 'single' | 'insufficient';
   valuationScorePct?: number | null;
@@ -249,7 +265,13 @@ export function patternEvidenceText(evidence?: PatternEvidence | null) {
     const metrics = (evidence.valuationMetrics || []).map((m) =>
       `${m.metric === 'peTtm' ? 'PE_TTM' : 'PB'}分位${m.percentile ?? '—'}%·样本${m.samples}个${m.sufficient ? '' : '（不足）'}`
     ).join('；');
-    return `底部${evidence.weeks ?? '—'}周（最少12周）·${evidence.weeklyStructureLabel ?? '结构缺失'}·回归${evidence.trendSlopePct ?? '—'}%·振幅${evidence.amplitude ?? '—'}%·${flow}·估值${basis}${evidence.valuationScorePct ?? '—'}%（≤40%）·${metrics || 'PE/PB明细缺失'}`;
+    const persistence = evidence.moneyflowPositiveDays != null
+      ? `·已覆盖区间流入${evidence.moneyflowPositiveDays}/${evidence.moneyflowCoveredDays ?? '—'}日` : '';
+    const recent = evidence.moneyflowRecent20NetInflow != null
+      ? `·近20日覆盖${evidence.moneyflowRecent20CoveredDays ?? 0}/${evidence.moneyflowRecent20Days ?? 20}日、净流入${evidence.moneyflowRecent20PositiveDays ?? '—'}日、累计${evidence.moneyflowRecent20NetInflow}亿元` : '';
+    const volume = evidence.volumeLastToFirst != null
+      ? `·末/首1/3均量比${evidence.volumeLastToFirst}${evidence.volumeContracted ? '（量缩）' : '（未量缩）'}` : '';
+    return `底部${evidence.weeks ?? '—'}周（最少12周）·${evidence.weeklyStructureLabel ?? '结构缺失'}·回归${evidence.trendSlopePct ?? '—'}%·振幅${evidence.amplitude ?? '—'}%·${flow}${persistence}${recent}${volume}·估值${basis}${evidence.valuationScorePct ?? '—'}%（≤40%）·${metrics || 'PE/PB明细缺失'}`;
   }
   const platformLabel = evidence.type === '长平台整理' ? '平台整理（旧快照）' : '平台整理';
   return `${platformLabel}${evidence.days ?? '—'}日·统一振幅≤15%·平台前40日斜率${evidence.trendSlopePct ?? '—'}%·MA20 ${evidence.ma20 ?? '—'}（前窗${evidence.ma20Previous ?? '—'}）>MA60 ${evidence.ma60 ?? '—'}·振幅${evidence.amplitude ?? '—'}%·漂移${evidence.drift ?? '—'}%·平台/前20日总体量比${evidence.volRatio ?? '—'}·${flow}`;
