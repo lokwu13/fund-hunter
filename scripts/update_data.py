@@ -13272,6 +13272,15 @@ def main():
         # 资金统一榜只挂载本批已经生成的证据；不在此处新增任何数据请求。
         attach_sector_flow_evidence(data)
 
+    # ── 17d2. 第三步筹码集中度影子评分：只试行同层排序，资格/经典分/排雷不变 ──
+    try:
+        from chip_shadow import update_chip_shadow
+        update_chip_shadow(pro, data, (data.get('funnel') or {}).get('trade_date') or trade_date,
+                           classic_sort_key=_pattern_classic_sort_key,
+                           track_rank={'reson': 0, 'cherry': 1, 'reserve': 2})
+    except Exception as e:
+        print(f"  Warning: chipShadow failed (keep admission and previous evidence): {e}")
+
     # ── 17e. 第3步历史 + 我的个股最终动态名单（历史仅复盘；退出股同步清除下游残留）──
     update_step3_history(data)
     sync_funnel_stock_membership(pro, trade_date, data)

@@ -63,6 +63,74 @@ export interface Recent60dLowGate {
   reason: string;
 }
 
+export interface ChipShadowEvidence {
+  shadow: true;
+  admissionImpact: false;
+  score: number | null;
+  scoreForSort: number;
+  status: 'ready' | 'partial' | 'insufficient';
+  confidence: 'A' | 'B' | 'C';
+  trendScore: number;
+  levelScore: number;
+  persistenceScore: number;
+  blockScore: number;
+  capitalScore: number;
+  dispersionCapped?: boolean;
+  holderPoints: number;
+  coverageDays: number;
+  holderChangePct?: number | null;
+  latestHolderChangePct?: number | null;
+  annualHolderTrendPct?: number | null;
+  avgFreeShareChangePct?: number | null;
+  currentOwnPercentile?: number | null;
+  industryPercentile?: number | null;
+  top10FloatRatioPct?: number | null;
+  top10FloatChangePct?: number | null;
+  top10EndDate?: string | null;
+  holderEndDate?: string | null;
+  holderAnnDate?: string | null;
+  capitalAsOf?: string | null;
+  blockAsOf?: string | null;
+  baselineRank: number;
+  shadowRank: number;
+  rankDelta: number;
+  shadowComposite?: number | null;
+  classicScoreUnchanged?: number | null;
+  note: string;
+  levelNote?: string;
+  source: string;
+  qualityWarnings?: string[];
+  holders?: Array<{
+    endDate: string; annDate: string; holderNum: number;
+    freeShareWan?: number | null; avgFreeShare?: number | null; capitalBasis?: string;
+  }>;
+  block?: {
+    score?: number; count: number; institutionalBuyerCount: number;
+    postDisclosureConfirmed?: boolean;
+    volumeToFreeFloatPct?: number | null; highDiscountCount: number;
+    highDiscountVolumePct?: number | null; minDiscountPct?: number | null; note: string;
+  };
+  capital?: {
+    score: number; eventCount: number; cancellationRepurchase: boolean;
+    deduplicatedWithBlock: boolean; note: string;
+    events: Array<{ date: string; kind: string; totalShareChangePct?: number | null; freeShareChangePct?: number | null }>;
+  };
+}
+
+export interface ChipShadowMeta {
+  enabled: true;
+  mode: 'shadow';
+  tradeDate: string;
+  startedAt: string;
+  trialTradingDays: number;
+  coverage: { ready: number; partial: number; insufficient: number };
+  admissionChanged: false;
+  classicScoreChanged: false;
+  resonanceChanged: false;
+  source: string;
+  rule: string;
+}
+
 export interface StockItem {
   name: string;
   code: string;
@@ -690,6 +758,7 @@ export interface FundData {
   };
   vcpStocks?: {
     trade_date: string;
+    chipShadow?: ChipShadowMeta;
     poolSize?: number;
     poolRaw?: number;
     mvDate?: string | null;
@@ -756,6 +825,10 @@ export interface FundData {
       patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | 'qualified' | 'fuzzy';
       patternLabel?: string;
       classicScore?: number;
+      chipShadow?: ChipShadowEvidence;
+      chipBaselineRank?: number;
+      chipShadowRank?: number;
+      chipRankDelta?: number;
       classicLabel?: '经典度高' | '经典度较高' | '经典度一般' | '瑕疵参考';
       classicNote?: string;
       classicComponents?: Array<{

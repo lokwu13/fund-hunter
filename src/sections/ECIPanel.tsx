@@ -10,6 +10,8 @@ import {
 import type { FundData } from '@/hooks/useFundData';
 import { formalPatternDisplayable, patternEvidenceText, vcpBottomReversalText, vcpDailyTrendText, vcpGestationText, vcpLowVolTightText } from './patternEvidence';
 import PatternHistoryLabel from './PatternHistoryLabel';
+import ChipShadowBadge from './ChipShadowBadge';
+import type { ChipShadowEvidence } from '@/hooks/useFundData';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
 } from 'recharts';
@@ -26,6 +28,7 @@ type VcpDisplayItem = NonNullable<FundData['vcpStocks']>['items'][number] & {
   reserveReasons?: string[];
   patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | 'qualified' | 'fuzzy';
   patternLabel?: string;
+  chipShadow?: ChipShadowEvidence;
   smartMoneyPosDays?: number;
   moneyConfirmation?: {
     confirmed: boolean; label: string; positiveDays: number; requiredDays: number;
@@ -44,7 +47,7 @@ type VcpDisplayCollection = NonNullable<FundData['vcpStocks']> & {
   observationItems?: VcpDisplayItem[];
 };
 type VcpTrackRow = Pick<VcpDisplayItem,
-  'code' | 'track' | 'reserveReasons' | 'patternQuality' | 'patternLabel' |
+  'code' | 'track' | 'reserveReasons' | 'patternQuality' | 'patternLabel' | 'chipShadow' |
   'smartMoneyPosDays' | 'moneyConfirmation' | 'sectorLinkTier' | 'sectorLinkLabel' | 'sectorLinkReason' |
   'conceptSectors' | 'matchedCoreSectors' | 'matchedWatchSectors' | 'resonanceSector'
 >;
@@ -159,6 +162,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
       reserveReasons: it.reserveReasons || linked?.reserveReasons || [],
       patternQuality: it.patternQuality || linked?.patternQuality,
       patternLabel: it.patternLabel || linked?.patternLabel,
+      chipShadow: it.chipShadow || linked?.chipShadow,
       smartMoneyPosDays: it.smartMoneyPosDays ?? linked?.smartMoneyPosDays,
       moneyConfirmation: it.moneyConfirmation || linked?.moneyConfirmation,
       sectorLinkTier: it.sectorLinkTier || linked?.sectorLinkTier,
@@ -1127,6 +1131,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                     {it.classicLabel}·{it.classicScore}
                                   </span>
                                 )}
+                                <span className="inline-block ml-1 align-middle"><ChipShadowBadge chip={it.chipShadow} /></span>
                                 {isDefect && (
                                   <p className="text-[9px] font-semibold text-amber-700 bg-amber-100/70 rounded px-1 py-0.5 mt-1">
                                     瑕疵：{it.defects.join('、')}

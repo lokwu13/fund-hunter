@@ -8,6 +8,7 @@ import { useFundData } from '@/hooks/useFundData';
 import { broadOscFor, buildFunnelStepViews, dividendDefenseText, extremeReboundActive, oversoldValueDirectionsText, sectorEtfFor } from './funnelConclusions';
 import { formalPatternDisplayable, patternEvidenceText, vcpBottomReversalText, vcpDailyTrendText, vcpGestationText, vcpLowVolTightText } from './patternEvidence';
 import PatternHistoryLabel from './PatternHistoryLabel';
+import ChipShadowBadge, { ChipShadowDetail } from './ChipShadowBadge';
 
 const GROWTH_SECTORS = new Set(['中证信息', '中证电信', '中证工业', '中证可选']);
 const DEFENSIVE_SECTORS = new Set(['中证医药', '中证消费', '中证公用', '中证能源']);
@@ -529,6 +530,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                   {r.classicLabel}·{r.classicScore}
                                 </Badge>
                               )}
+                              <ChipShadowBadge chip={r.chipShadow} />
                               <span className="text-[11px] text-slate-600">枢轴{r.pivot ?? '—'}</span>
                               <span className="text-[11px] text-slate-600">距枢轴{r.distPct ?? '—'}%</span>
                               <span className={`text-[10px] ${r.moneyConfirmation?.confirmed ? 'font-semibold text-emerald-700' : 'text-slate-500'}`} title={r.moneyConfirmation?.label}>
@@ -568,6 +570,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                               </p>
                             )}
                             <PatternHistoryLabel records={r.patternHistory} coverage={r.patternHistoryCoverage} />
+                            <ChipShadowDetail chip={r.chipShadow} />
                             {r.defects?.length > 0 && (
                               <p className="text-[10px] text-amber-700 mt-1">具体瑕疵：{r.defects.join('；')}</p>
                             )}
@@ -579,7 +582,12 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                         return (
                           <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
                             <div className={winClosed ? 'opacity-60 grayscale' : ''}>
-                              <p className="text-[10px] font-semibold text-violet-700 px-2">共振组 {reson.length}（原资格、排序与高亮不变）</p>
+                              {data.vcpStocks?.chipShadow?.enabled && (
+                                <p className="px-2 pb-1 text-[9px] text-teal-700" title={data.vcpStocks.chipShadow.rule}>
+                                  筹码影子试行第 {data.vcpStocks.chipShadow.trialTradingDays} 个交易日：A {data.vcpStocks.chipShadow.coverage.ready} / B {data.vcpStocks.chipShadow.coverage.partial} / 中性 {data.vcpStocks.chipShadow.coverage.insufficient}；入围、共振、经典分与排雷均不变。
+                                </p>
+                              )}
+                              <p className="text-[10px] font-semibold text-violet-700 px-2">共振组 {reson.length}（资格与高亮不变；筹码仅在同层试行排序）</p>
                               {reson.length > 0 ? reson.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}
                               <details open className="rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1.5">
                                 <summary className="cursor-pointer text-[10px] font-semibold text-slate-600">形态观察组 {observation.length}（板块未共振也可展示；形态识别不放宽，资金按形态分级）</summary>
