@@ -56,6 +56,21 @@ class ChipScoreTests(unittest.TestCase):
         self.assertLess(result['holderChangePct'], 0)
         self.assertGreater(result['avgFreeShareChangePct'], 0)
 
+    def test_summary_score_is_readable_without_replacing_raw_score(self):
+        concentrated = score_chip('000001.SZ', make_stock(), AS_OF)
+        self.assertEqual(concentrated['score'], 15)
+        self.assertEqual(concentrated['summaryScore'], 92)
+        self.assertEqual(concentrated['summaryLabel'], '高度集中')
+        dispersed = score_chip('000001.SZ', make_stock(
+            [65000, 70000, 75000, 80000, 85000, 90000, 95000, 100000]), AS_OF)
+        self.assertEqual(dispersed['score'], 0)
+        self.assertEqual(dispersed['summaryScore'], 50)
+        insufficient_stock = make_stock()
+        insufficient_stock['holders'] = insufficient_stock['holders'][:2]
+        insufficient = score_chip('000001.SZ', insufficient_stock, AS_OF)
+        self.assertIsNone(insufficient['summaryScore'])
+        self.assertEqual(insufficient['summaryLabel'], '样本不足')
+
     def test_institutional_block_without_later_disclosure_gets_no_bonus(self):
         stock = make_stock()
         stock['blocks'] = [

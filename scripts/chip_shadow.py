@@ -354,9 +354,20 @@ def score_chip(code, stock, as_of, sector=None):
     if errors and confidence == 'A':
         confidence = 'B'
     neutral = confidence == 'C'
+    # 结论分仅用于阅读：0~100，50=中性；原始分继续用于影子排序，避免改变试行结果。
+    summary_score = None if neutral else round(50 + (total / 18 * 50 if total >= 0 else total / 8 * 50))
+    summary_label = ('样本不足' if neutral else
+                     '高度集中' if summary_score >= 80 else
+                     '偏集中' if summary_score >= 65 else
+                     '温和集中' if summary_score > 50 else
+                     '中性' if summary_score == 50 else
+                     '偏扩散' if summary_score >= 35 else '明显扩散')
     result = {
         'shadow': True, 'admissionImpact': False, 'score': None if neutral else round(total, 1),
         'scoreForSort': 0 if neutral else round(total, 1),
+        'summaryScore': summary_score, 'summaryLabel': summary_label,
+        'summaryConclusion': ('样本不足，不给出结论分且不参与排序' if neutral else
+                              f'{summary_label}｜结论分{summary_score}/100；原始分{total:+g}，仅用于影子排序'),
         'status': 'insufficient' if neutral else ('partial' if confidence == 'B' else 'ready'),
         'confidence': confidence, 'trendScore': trend_score, 'levelScore': level_score,
         'persistenceScore': persistence_score, 'blockScore': block_score, 'capitalScore': capital_score,

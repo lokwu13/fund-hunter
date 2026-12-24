@@ -68,6 +68,9 @@ export interface ChipShadowEvidence {
   admissionImpact: false;
   score: number | null;
   scoreForSort: number;
+  summaryScore: number | null;
+  summaryLabel: '高度集中' | '偏集中' | '温和集中' | '中性' | '偏扩散' | '明显扩散' | '样本不足';
+  summaryConclusion: string;
   status: 'ready' | 'partial' | 'insufficient';
   confidence: 'A' | 'B' | 'C';
   trendScore: number;

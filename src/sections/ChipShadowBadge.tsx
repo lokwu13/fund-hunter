@@ -6,7 +6,8 @@ const pct = (value?: number | null) => value == null ? '—' : `${signed(value)}
 
 export function chipShadowText(chip: ChipShadowEvidence) {
   return [
-    `筹码影子：${chip.score == null ? '样本不足·中性' : `${signed(chip.score)}分`}·置信度${chip.confidence}`,
+    `筹码结论：${chip.summaryScore == null ? '样本不足·不评分' : `${chip.summaryScore}/100·${chip.summaryLabel}`}·置信度${chip.confidence}`,
+    `原始分 ${signed(chip.score)}（仅用于影子排序）；0～100 结论分以 50 为中性，越高代表持续集中证据越强`,
     chip.dispersionCapped ? '两年账户趋势扩散：其他正项已封顶0，不允许拉成正分' : '',
     `两年趋势 ${chip.trendScore}/8；当前水平 ${chip.levelScore}/4；持续确认 ${chip.persistenceScore}/3；大宗 ${signed(chip.blockScore)}；股本 ${signed(chip.capitalScore)}`,
     `股东户数累计 ${pct(chip.holderChangePct)}；户均自由流通股 ${pct(chip.avgFreeShareChangePct)}；当前自身历史分位 ${chip.currentOwnPercentile ?? '—'}%`,
@@ -23,8 +24,8 @@ export function chipShadowText(chip: ChipShadowEvidence) {
 
 export default function ChipShadowBadge({ chip }: { chip?: ChipShadowEvidence | null }) {
   if (!chip) return null;
-  const positive = (chip.score ?? 0) > 0;
-  const negative = (chip.score ?? 0) < 0;
+  const positive = (chip.summaryScore ?? 50) > 50;
+  const negative = (chip.summaryScore ?? 50) < 50;
   const delta = chip.rankDelta || 0;
   return (
     <Badge
@@ -32,7 +33,7 @@ export default function ChipShadowBadge({ chip }: { chip?: ChipShadowEvidence | 
       title={chipShadowText(chip)}
       className={`text-[9px] h-4 px-1 ${positive ? 'border-teal-200 text-teal-700 bg-teal-50' : negative ? 'border-rose-200 text-rose-700 bg-rose-50' : 'border-slate-200 text-slate-500 bg-slate-50'}`}
     >
-      {chip.score == null ? '筹码中性' : `筹码${signed(chip.score)}`}·{chip.confidence}
+      {chip.summaryScore == null ? '筹码—' : `筹码${chip.summaryScore}`}·{chip.summaryLabel}·{chip.confidence}
       {delta !== 0 && <span className="ml-0.5">{delta > 0 ? `↑${delta}` : `↓${Math.abs(delta)}`}</span>}
       <span className="ml-0.5 opacity-70">影子</span>
     </Badge>
@@ -67,10 +68,11 @@ export function ChipShadowDetail({ chip }: { chip?: ChipShadowEvidence | null })
   return (
     <details className="mt-1 rounded border border-teal-100 bg-teal-50/40 px-2 py-1" onClick={(event) => event.stopPropagation()}>
       <summary className="cursor-pointer text-[10px] font-medium text-teal-800">
-        筹码影子证据 · {chip.holderPoints}期/{Math.round(chip.coverageDays / 30.44)}个月 · {chip.status === 'insufficient' ? '样本不足不排序' : `原第${chip.baselineRank}→影子第${chip.shadowRank}`}
+        筹码结论 {chip.summaryScore == null ? '—' : `${chip.summaryScore}/100·${chip.summaryLabel}`} · {chip.holderPoints}期/{Math.round(chip.coverageDays / 30.44)}个月 · {chip.status === 'insufficient' ? '样本不足不排序' : `原第${chip.baselineRank}→影子第${chip.shadowRank}`}
       </summary>
       <div className="mt-1 grid gap-1 text-[10px] leading-relaxed text-slate-600 md:grid-cols-2">
-        <p>评分：趋势 {chip.trendScore}/8 + 当前 {chip.levelScore}/4 + 持续 {chip.persistenceScore}/3 + 大宗 {signed(chip.blockScore)} + 股本 {signed(chip.capitalScore)} = <b>{chip.score == null ? '中性' : signed(chip.score)}</b></p>
+        <p className="md:col-span-2 font-semibold text-teal-800">{chip.summaryConclusion}</p>
+        <p>原始评分：趋势 {chip.trendScore}/8 + 当前 {chip.levelScore}/4 + 持续 {chip.persistenceScore}/3 + 大宗 {signed(chip.blockScore)} + 股本 {signed(chip.capitalScore)} = <b>{chip.score == null ? '中性' : signed(chip.score)}</b></p>
         <p>户数累计 {pct(chip.holderChangePct)}；最近一期 {pct(chip.latestHolderChangePct)}；年化趋势 {pct(chip.annualHolderTrendPct)}</p>
         <p>户均自由流通股 {pct(chip.avgFreeShareChangePct)}；自身历史分位 {chip.currentOwnPercentile ?? '—'}%；行业分位未采用</p>
         <p>十大流通 {chip.top10FloatRatioPct ?? '—'}%（较上期 {pct(chip.top10FloatChangePct)}，报告期 {chip.top10EndDate ?? '—'}）</p>
