@@ -485,8 +485,8 @@
         "shadowRank": 4,
         "rankDelta": 0
       },
-      "600028.SH": {
-        "name": "中国石化",
+      "600098.SH": {
+        "name": "广州发展",
         "track": "cherry",
         "classicScore": null,
         "chipScore": 0,
@@ -495,30 +495,30 @@
         "shadowRank": 5,
         "rankDelta": 0
       },
+      "600028.SH": {
+        "name": "中国石化",
+        "track": "cherry",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 6,
+        "shadowRank": 6,
+        "rankDelta": 0
+      },
       "603301.SH": {
         "name": "振德医疗",
         "track": "cherry",
         "classicScore": null,
         "chipScore": 15,
         "confidence": "A",
-        "baselineRank": 6,
-        "shadowRank": 6,
-        "rankDelta": 0
-      },
-      "002311.SZ": {
-        "name": "海大集团",
-        "track": "cherry",
-        "classicScore": 69,
-        "chipScore": 0,
-        "confidence": "A",
         "baselineRank": 7,
         "shadowRank": 7,
         "rankDelta": 0
       },
-      "601985.SH": {
-        "name": "中国核电",
-        "track": "reserve",
-        "classicScore": 63,
+      "600023.SH": {
+        "name": "浙能电力",
+        "track": "cherry",
+        "classicScore": null,
         "chipScore": 0,
         "confidence": "A",
         "baselineRank": 8,
@@ -645,8 +645,8 @@
         "shadowRank": 20,
         "rankDelta": 0
       },
-      "000997.SZ": {
-        "name": "新大陆",
+      "000400.SZ": {
+        "name": "许继电气",
         "track": "reserve",
         "classicScore": null,
         "chipScore": 0,
@@ -655,8 +655,8 @@
         "shadowRank": 21,
         "rankDelta": 0
       },
-      "002270.SZ": {
-        "name": "华明装备",
+      "000997.SZ": {
+        "name": "新大陆",
         "track": "reserve",
         "classicScore": null,
         "chipScore": 0,
@@ -665,8 +665,8 @@
         "shadowRank": 22,
         "rankDelta": 0
       },
-      "000975.SZ": {
-        "name": "山金国际",
+      "002270.SZ": {
+        "name": "华明装备",
         "track": "reserve",
         "classicScore": null,
         "chipScore": 0,
@@ -675,8 +675,8 @@
         "shadowRank": 23,
         "rankDelta": 0
       },
-      "603379.SH": {
-        "name": "三美股份",
+      "000975.SZ": {
+        "name": "山金国际",
         "track": "reserve",
         "classicScore": null,
         "chipScore": 0,
@@ -685,8 +685,8 @@
         "shadowRank": 24,
         "rankDelta": 0
       },
-      "002203.SZ": {
-        "name": "海亮股份",
+      "603379.SH": {
+        "name": "三美股份",
         "track": "reserve",
         "classicScore": null,
         "chipScore": 0,
@@ -695,14 +695,34 @@
         "shadowRank": 25,
         "rankDelta": 0
       },
+      "002203.SZ": {
+        "name": "海亮股份",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 26,
+        "shadowRank": 26,
+        "rankDelta": 0
+      },
+      "600582.SH": {
+        "name": "天地科技",
+        "track": "reserve",
+        "classicScore": null,
+        "chipScore": 0,
+        "confidence": "A",
+        "baselineRank": 27,
+        "shadowRank": 27,
+        "rankDelta": 0
+      },
       "002736.SZ": {
         "name": "国信证券",
         "track": "reserve",
         "classicScore": 69,
         "chipScore": 0,
         "confidence": "A",
-        "baselineRank": 26,
-        "shadowRank": 26,
+        "baselineRank": 28,
+        "shadowRank": 28,
         "rankDelta": 0
       },
       "601318.SH": {
@@ -711,8 +731,8 @@
         "classicScore": 69,
         "chipScore": 8,
         "confidence": "A",
-        "baselineRank": 30,
-        "shadowRank": 27,
+        "baselineRank": 32,
+        "shadowRank": 29,
         "rankDelta": 3
       },
       "002468.SZ": {
@@ -721,8 +741,8 @@
         "classicScore": 69,
         "chipScore": 8,
         "confidence": "A",
-        "baselineRank": 33,
-        "shadowRank": 28,
+        "baselineRank": 35,
+        "shadowRank": 30,
         "rankDelta": 5
       },
       "600660.SH": {
@@ -731,8 +751,8 @@
         "classicScore": 69,
         "chipScore": 0,
         "confidence": "A",
-        "baselineRank": 27,
-        "shadowRank": 29,
+        "baselineRank": 29,
+        "shadowRank": 31,
         "rankDelta": -2
       },
       "600015.SH": {
@@ -741,8 +761,8 @@
         "classicScore": 69,
         "chipScore": 0,
         "confidence": "A",
-        "baselineRank": 28,
-        "shadowRank": 30,
+        "baselineRank": 30,
+        "shadowRank": 32,
         "rankDelta": -2
       },
       "600016.SH": {
@@ -751,8 +771,8 @@
         "classicScore": 69,
         "chipScore": 0,
         "confidence": "A",
-        "baselineRank": 29,
-        "shadowRank": 31,
+        "baselineRank": 31,
+        "shadowRank": 33,
         "rankDelta": -2
       },
       "600535.SH": {
@@ -761,8 +781,8 @@
         "classicScore": 69,
         "chipScore": 0,
         "confidence": "A",
-        "baselineRank": 31,
-        "shadowRank": 32,
+        "baselineRank": 33,
+        "shadowRank": 34,
         "rankDelta": -1
       },
       "600690.SH": {
@@ -771,8 +791,8 @@
         "classicScore": 69,
         "chipScore": 0,
         "confidence": "A",
-        "baselineRank": 32,
-        "shadowRank": 33,
+        "baselineRank": 34,
+        "shadowRank": 35,
         "rankDelta": -1
       },
       "601601.SH": {
@@ -781,8 +801,8 @@
         "classicScore": 65,
         "chipScore": 0,
         "confidence": "A",
-        "baselineRank": 34,
-        "shadowRank": 34,
+        "baselineRank": 36,
+        "shadowRank": 36,
         "rankDelta": 0
       }
     }
