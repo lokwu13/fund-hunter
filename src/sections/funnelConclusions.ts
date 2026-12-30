@@ -74,12 +74,11 @@ export const broadOscFor = (data: any, indexCode: string) =>
 function windowConclusion(data: any) {
   const lw = data.longWindow || {};
   const observation = data.broadObservation;
-  const openBasis = lw.standardOpenBasis === 'valuation_pattern' ? '·低估值+形态'
-    : lw.standardOpenBasis === 'valuation_selling_exhaustion' ? '·低估值+抛售衰竭'
+  const openBasis = lw.standardOpenBasis === 'low_position_valuation' ? '·低位+估值可接受'
     : lw.standardOpenBasis === 'boll_reversal' ? '·完整抄底' : '';
   const windowLabel = lw.windowType === 'extreme_rebound'
-    ? '当周动态RSI6进入20以下区域·极端修复临时窗（周内会变化）'
-    : lw.window === 'open' ? `开窗${openBasis}` : lw.window === 'closed' ? '关窗' : '半窗';
+    ? '开窗·RSI6极端修复临时窗（非反转确认）'
+    : lw.window === 'open' ? `开窗${openBasis}` : '关窗';
   const water = [
     lw.temp ? `水温${lw.temp}` : '',
     lw.verdict ? String(lw.verdict).replace(/[（）]/g, '') : '',
@@ -166,7 +165,7 @@ function sectorConclusion(data: any, step: any) {
 }
 
 const GUIDES: Record<string, string> = {
-  window: '普通窗=水温×形态×估值×抛售衰竭；低估值+形态或低位缩量两融出清可开窗；RSI6极端临时窗独立；周内会变化',
+  window: '只输出开窗/关窗：当前或近一年低位≥2只＋绝对估值可接受≥2只即开窗；不看十年分位和评分',
   broad: '宽基形态＋超买超卖＋ETF，只点触发项',
   sector: '核心沿用原严格门；观察层补漏但不升级共振；ETF仅用可靠映射',
   vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；底部反转须周线底部+完整资金+估值确认，日线瑕疵只入储备；高股息仅按各宽基自身周RSI6<20开榜',

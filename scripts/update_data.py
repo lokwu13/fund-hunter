@@ -1455,6 +1455,9 @@ def build_broad_watch(pro, trade_date, data):
         close = closes[-1]
         dist_high = round((close / max(closes[-60:]) - 1) * 100, 1)
         ret20 = round((close / closes[-21] - 1) * 100, 1) if len(closes) >= 21 else None
+        year_closes = closes[-250:]
+        price_pct1y = _pct_rank100(year_closes, close)
+        dist_high250 = round((close / max(year_closes) - 1) * 100, 1)
         if dist_high > -3 or (ret20 is not None and ret20 > 10):
             tier = '高位'
         elif dist_high <= -5 and (ret20 is None or ret20 <= 5):
@@ -1477,9 +1480,13 @@ def build_broad_watch(pro, trade_date, data):
             status = '低位观察（份额流出）' if flow_out else '✅趋势候选'
         else:
             status = '观察'
+        position_low = bool(tier == '低位' or (price_pct1y is not None and price_pct1y <= 30)
+                            or dist_high250 <= -20)
         trend_items.append({'indexCode': ic, 'indexName': iname, 'etfCode': ec, 'etfName': ename,
                             'close': close, 'distHigh60': dist_high, 'ret20': ret20,
-                            'tier': tier, 'share5Pct': share5, 'share20Pct': share20,
+                            'pricePct1y': price_pct1y, 'distHigh250': dist_high250,
+                            'positionLow': position_low, 'tier': tier,
+                            'share5Pct': share5, 'share20Pct': share20,
                             'shareNote': share_txt, 'hvPct1y': hv, 'status': status})
         # ── 形态阶段 + ETF 买点（2026-09-26 改版②：枢轴/失效位直接对 ETF 日线算）──
         eb = etf_cache.get(ec, [])
@@ -1497,6 +1504,7 @@ def build_broad_watch(pro, trade_date, data):
     data['broadTrend'] = {
         'trade_date': d, 'items': trend_items,
         'note': ('位置层口径同板块扫描（高位=距60日高点>-3%或近20日>10%；低位=距高点≤-5%且20日≤5%）；'
+                 '开窗位置另看近一年：250日（或可得最长）价格分位≤30%或距250日高点回撤≥20%也算低位；'
                  '低位且份额未流出=✅趋势候选；份额=etfShareRadar 5日份额变化，雷达外标"无份额监测"；'
                  '波动=HV20近一年分位（indexVol）')}
     data['broadVcp'] = {
@@ -1971,15 +1979,10 @@ def build_broad_observation(pro, trade_date, data):
     print('  broadObservation: ' + data['broadObservation']['reason'])
 
 
-WINDOW_VALUATION_LOW_MAX = 30.0
-WINDOW_VALUATION_MID_MAX = 50.0
-WINDOW_VALUATION_HIGH_MIN = 70.0
 WINDOW_VALUATION_SUPPORT_MIN = 2
-WINDOW_VALUATION_RISK_MIN = 2
+WINDOW_POSITION_LOW_MIN = 2
 WINDOW_ABSOLUTE_PE_MAX = 15.0
 WINDOW_ABSOLUTE_PB_MAX = 1.5
-WINDOW_EXHAUSTION_MIN_INDICES = 2
-WINDOW_MARGIN_DOWN_MIN = 5
 
 
 def _window_number(value):
@@ -1987,116 +1990,58 @@ def _window_number(value):
 
 
 def _broad_window_valuation(items):
-    """历史分位与绝对低估值各计1权重；至少两个宽基才形成对应市场支撑。"""
+    """只看当前绝对估值，不用十年分位、历史高低或评分。"""
     output = []
     for item in items or []:
-        pe = item.get('pePct10y')
-        pb = item.get('pbPct10y')
-        valid = bool(item.get('fresh') and item.get('sufficientHistory')
-                     and _window_number(pe) and _window_number(pb))
-        level = '未知'
-        if valid:
-            if pe <= WINDOW_VALUATION_LOW_MAX and pb <= WINDOW_VALUATION_LOW_MAX:
-                level = '低估'
-            elif pe >= WINDOW_VALUATION_HIGH_MIN and pb >= WINDOW_VALUATION_HIGH_MIN:
-                level = '高估'
-            elif (pe <= WINDOW_VALUATION_MID_MAX and pb <= WINDOW_VALUATION_MID_MAX
-                  and min(pe, pb) <= WINDOW_VALUATION_LOW_MAX):
-                level = '偏低'
-            elif ((pe <= WINDOW_VALUATION_LOW_MAX and pb >= WINDOW_VALUATION_HIGH_MIN)
-                  or (pb <= WINDOW_VALUATION_LOW_MAX and pe >= WINDOW_VALUATION_HIGH_MIN)):
-                level = '分化'
-            else:
-                level = '中性'
-        pe_ttm, pb_absolute = item.get('peTtm'), item.get('pb')
-        absolute_valid = bool(item.get('fresh') and _window_number(pe_ttm) and pe_ttm > 0
-                              and _window_number(pb_absolute) and pb_absolute > 0)
-        absolute_low = bool(absolute_valid and pe_ttm <= WINDOW_ABSOLUTE_PE_MAX
-                            and pb_absolute <= WINDOW_ABSOLUTE_PB_MAX)
-        supportive = level in ('低估', '偏低')
-        expensive = level == '高估'
-        output.append({**item, 'windowValuationLevel': level,
-                       'windowValuationValid': valid,
-                       'windowValuationSupportive': supportive,
-                       'windowValuationExpensive': expensive,
-                       'windowAbsoluteLowValid': absolute_valid,
-                       'windowAbsoluteLow': absolute_low,
-                       'windowAnyValuationSupport': supportive or absolute_low})
-    support_items = [x for x in output if x['windowValuationSupportive']]
-    absolute_items = [x for x in output if x['windowAbsoluteLow']]
-    high_items = [x for x in output if x['windowValuationExpensive']]
-    support = len(support_items) >= WINDOW_VALUATION_SUPPORT_MIN
-    absolute_support = len(absolute_items) >= WINDOW_VALUATION_SUPPORT_MIN
-    risk = len(high_items) >= WINDOW_VALUATION_RISK_MIN
-    support_text = '、'.join(f"{x['indexName']}{x['windowValuationLevel']}" for x in support_items) or '无'
-    absolute_text = '、'.join(x['indexName'] for x in absolute_items) or '无'
-    high_text = '、'.join(f"{x['indexName']}{x['windowValuationLevel']}" for x in high_items) or '无'
-    score = int(support) + int(absolute_support)
-    summary = (f'低估/偏低{len(support_items)}只（{support_text}）；绝对低{len(absolute_items)}只（{absolute_text}）；'
-               f'高估{len(high_items)}只（{high_text}）；估值权重{score}/2；'
-               f"有效支撑={'是' if support or absolute_support else '否'}，"
-               f"普遍高估={'是' if risk else '否'}")
+        pe_ttm, pb = item.get('peTtm'), item.get('pb')
+        valid = bool(item.get('fresh') and _window_number(pe_ttm) and pe_ttm > 0
+                     and _window_number(pb) and pb > 0)
+        acceptable = bool(valid and pe_ttm <= WINDOW_ABSOLUTE_PE_MAX and pb <= WINDOW_ABSOLUTE_PB_MAX)
+        output.append({**item, 'windowValuationValid': valid, 'windowValuationAcceptable': acceptable})
+    accepted = [x for x in output if x['windowValuationAcceptable']]
+    support = len(accepted) >= WINDOW_VALUATION_SUPPORT_MIN
+    names = '、'.join(x['indexName'] for x in accepted) or '无'
     return {
-        'items': output, 'support': support, 'absoluteSupport': absolute_support,
-        'effectiveSupport': support or absolute_support, 'score': score, 'risk': risk,
-        'supportCount': len(support_items), 'absoluteLowCount': len(absolute_items),
-        'highCount': len(high_items),
-        'supportIndices': [x['indexName'] for x in support_items],
-        'absoluteLowIndices': [x['indexName'] for x in absolute_items],
-        'highIndices': [x['indexName'] for x in high_items],
-        'summary': summary,
-        'rule': (f'历史分位采用各指数自身可得历史（最长10年）：双指标均≤{WINDOW_VALUATION_LOW_MAX:.0f}%为低估，'
-                 f'双指标均≤{WINDOW_VALUATION_MID_MAX:.0f}%且至少一项≤{WINDOW_VALUATION_LOW_MAX:.0f}%为偏低，'
-                 f'双指标均≥{WINDOW_VALUATION_HIGH_MIN:.0f}%为高估，一低一高为分化。'
-                 f'绝对低估=PE_TTM≤{WINDOW_ABSOLUTE_PE_MAX:.0f}且PB≤{WINDOW_ABSOLUTE_PB_MAX:.1f}。'
-                 f'历史支撑与绝对支撑均需至少{WINDOW_VALUATION_SUPPORT_MIN}只，各计1权重，任一形成即具备有效估值支撑；'
-                 f'至少{WINDOW_VALUATION_RISK_MIN}只历史高估才形成普遍高估风险。'
-                 '有效估值支撑+临近/突破，或有效估值支撑+低位缩量两融出清，可把普通冷窗加权至开窗；'
-                 '缺数/陈旧的历史分位不计历史分，绝对值只要求新鲜且为正。'),
+        'items': output, 'support': support,
+        'acceptableCount': len(accepted), 'acceptableIndices': [x['indexName'] for x in accepted],
+        'summary': f"当前绝对估值可接受{len(accepted)}只（{names}），至少2只即满足={'是' if support else '否'}",
+        'rule': (f'只看新鲜且为正的当前值：PE_TTM≤{WINDOW_ABSOLUTE_PE_MAX:.0f}且PB≤'
+                 f'{WINDOW_ABSOLUTE_PB_MAX:.1f}为估值可接受；至少{WINDOW_VALUATION_SUPPORT_MIN}只宽基满足。'
+                 '不再使用十年历史分位、历史高低估或0～2权重。'),
     }
 
 
-def _broad_selling_exhaustion(data, margin):
-    """低位+低量+两融连降只识别抛售衰竭基础，不单独宣称反转。"""
-    names = {'000016.SH': '上证50', '000300.SH': '沪深300', '000905.SH': '中证500'}
+def _broad_price_position(data):
+    """三大宽基至少两只处于当前或近一年低位，直接形成位置支撑。"""
     trend = data.get('broadTrend') or {}
-    osc = data.get('broadOsc') or {}
-    trend_map = {x.get('indexCode'): x for x in trend.get('items') or []}
-    osc_map = {x.get('indexCode'): x for x in osc.get('items') or []}
-    low_price = [names[c] for c in BROAD_TOP3 if (trend_map.get(c) or {}).get('tier') == '低位']
-    low_volume = [names[c] for c in BROAD_TOP3
-                  if (osc_map.get(c) or {}).get('lowVol') or (osc_map.get(c) or {}).get('volShrink')]
-    streak = margin.get('streak')
-    if not _window_number(streak):
-        match = re.search(r'连续(\d+)日下降', margin.get('comment') or '')
-        streak = int(match.group(1)) if match else 0
-    direction = margin.get('direction')
-    direction_down = direction < 0 if _window_number(direction) else margin.get('trend') == '下降'
-    margin_down = bool(not margin.get('suspect') and margin.get('trend') == '下降'
-                       and direction_down and streak >= WINDOW_MARGIN_DOWN_MIN)
-    trend_date, osc_date = trend.get('trade_date'), osc.get('trade_date')
-    aligned = bool(trend_date and osc_date and trend_date == osc_date)
-    active = bool(aligned and margin_down and len(low_price) >= WINDOW_EXHAUSTION_MIN_INDICES
-                  and len(low_volume) >= WINDOW_EXHAUSTION_MIN_INDICES)
-    summary = (f"低位{len(low_price)}只（{'、'.join(low_price) or '无'}）；"
-               f"低量{len(low_volume)}只（{'、'.join(low_volume) or '无'}）；"
-               f"两融趋势下降且连续≥5日={'是' if margin_down else '否'}（当前{streak}日）；"
-               f"日期对齐={'是' if aligned else '否'}；抛售衰竭={'是' if active else '否'}")
+    rows = {x.get('indexCode'): x for x in trend.get('items') or []}
+    output = []
+    for code in BROAD_TOP3:
+        row = rows.get(code) or {}
+        pct1y = row.get('pricePct1y')
+        dist250 = row.get('distHigh250')
+        low = row.get('positionLow')
+        if low is None:
+            low = bool(row.get('tier') == '低位'
+                       or (_window_number(pct1y) and pct1y <= 30)
+                       or (_window_number(dist250) and dist250 <= -20))
+        output.append({'indexCode': code, 'indexName': row.get('indexName') or code,
+                       'tier': row.get('tier'), 'pricePct1y': pct1y, 'distHigh250': dist250,
+                       'positionLow': bool(low)})
+    low_items = [x for x in output if x['positionLow']]
+    support = len(low_items) >= WINDOW_POSITION_LOW_MIN
+    names = '、'.join(x['indexName'] for x in low_items) or '无'
     return {
-        'active': active, 'aligned': aligned, 'trendDate': trend_date, 'oscDate': osc_date,
-        'lowPriceIndices': low_price, 'lowVolumeIndices': low_volume,
-        'lowPriceCount': len(low_price), 'lowVolumeCount': len(low_volume),
-        'marginStreak': streak, 'marginDown': margin_down,
-        'summary': summary,
-        'rule': (f'三大宽基至少{WINDOW_EXHAUSTION_MIN_INDICES}只tier=低位，且至少'
-                 f'{WINDOW_EXHAUSTION_MIN_INDICES}只lowVol或volShrink，同时两融趋势下降且连续≥'
-                 f'{WINDOW_MARGIN_DOWN_MIN}日下降；趋势/振荡器日期须一致，两融异常不计。'
-                 '这只是底部反弹/反转的基础证据，不等于反转已经确认。'),
+        'items': output, 'support': support,
+        'lowCount': len(low_items), 'lowIndices': [x['indexName'] for x in low_items],
+        'summary': f"当前/近一年低位{len(low_items)}只（{names}），至少2只即满足={'是' if support else '否'}",
+        'rule': ('上证50、沪深300、中证500至少2只满足任一：现有60日低位、250日（或可得最长）'
+                 '价格分位≤30%、距250日高点回撤≥20%。只判断位置，不回测十年估值。'),
     }
 
 
 def build_long_window(data):
-    """普通窗由水温、形态、估值权重与抛售衰竭共同决定；RSI6临时窗独立。"""
+    """只输出开窗/关窗：低位与当前绝对估值满足即可，RSI6临时窗独立。"""
     previous_window = dict(data.get('longWindow') or {})
     margin = ((data.get('bondData') or {}).get('marginTrading') or {})
     temp = margin.get('temp') or ''
@@ -2111,56 +2056,36 @@ def build_long_window(data):
     valuation = _broad_window_valuation(observation.get('items') or [])
     observation['items'] = valuation['items']
     data['broadObservation'] = observation
-    exhaustion = _broad_selling_exhaustion(data, margin)
+    position = _broad_price_position(data)
     valuation_effect = ''
     open_basis = ''
     if all_high:
         w = 'closed'
-        valuation_effect = '三大宽基均为高位发散/破位/无数据，形态风险优先，估值不抬升窗口'
-    elif '冷' in temp:
-        if valuation['risk']:
-            w = 'closed'
-            valuation_effect = '冷水温且至少两个宽基高估，关窗；低位形态或局部低估不抵消普遍高估'
-        elif valuation['effectiveSupport'] and near:
-            w = 'open'
-            open_basis = 'valuation_pattern'
-            valuation_effect = '有效估值支撑与临近/突破形态共振，普通冷窗加权至开窗'
-        elif valuation['effectiveSupport'] and exhaustion['active']:
-            w = 'open'
-            open_basis = 'valuation_selling_exhaustion'
-            valuation_effect = '有效估值支撑与低位缩量两融出清共振，按底部修复基础开窗；不等于反转已确认'
-        elif near or valuation['effectiveSupport'] or exhaustion['active']:
-            w = 'half'
-            if valuation['effectiveSupport']:
-                valuation_effect = (f"估值权重{valuation['score']}/2，但缺少临近/突破或抛售衰竭共振，保留半窗"
-                                    if not near and not exhaustion['active'] else
-                                    '估值支撑存在，但形态/抛售衰竭确认不足，保留半窗')
-            elif near or exhaustion['active']:
-                valuation_effect = '形态或抛售衰竭存在，但缺少有效估值支撑，保留半窗'
-        else:
-            w = 'closed'
-            valuation_effect = '冷水温，且没有临近/突破、有效估值支撑或抛售衰竭证据，关窗'
+        valuation_effect = '三大宽基均为高位发散/破位/无数据，风险优先，关窗'
+    elif position['support'] and valuation['support']:
+        w = 'open'
+        open_basis = 'low_position_valuation'
+        valuation_effect = '当前/近一年低位与绝对估值可接受同时满足，直接开窗'
     elif '暖' in temp and near:
-        w = 'half' if valuation['risk'] else 'open'
-        if valuation['risk']:
-            valuation_effect = '水温与形态虽支持，但至少两个宽基高估，普通窗由开窗降为半窗'
-        else:
-            open_basis = 'warm_pattern'
+        w = 'open'
+        open_basis = 'warm_pattern'
+        valuation_effect = '水温偏暖且宽基临近/突破，开窗'
     else:
-        w = 'half'
-    # 债券相互关系：收益率快速上行=资金紧，降一档；快速下行=资金松，仅备注
+        w = 'closed'
+        valuation_effect = '低位与绝对估值未同时满足，也没有暖水温形态或独立抄底信号，关窗'
+
+    # 债券只保留资金明显趋紧的关窗约束，不再设置半窗。
     y10_1m = (((data.get('bondData') or {}).get('stats') or {}).get('1m_change') or {}).get('y10')
     bond_note = ''
-    if y10_1m is not None and y10_1m >= 10:
+    bond_tight = _window_number(y10_1m) and y10_1m >= 10
+    if bond_tight:
         if w == 'open':
-            w = 'half'
-            open_basis = ''
-        elif w == 'half':
             w = 'closed'
-        bond_note = f'10Y收益率近1月{y10_1m:+.0f}bp快速上行=资金趋紧，窗口降一档'
-    elif y10_1m is not None and y10_1m <= -10:
-        bond_note = f'10Y收益率近1月{y10_1m:+.0f}bp下行=资金面偏松（加分备注，不主动升档）'
-    # 原BOLL99·RSI升档规则逐字保留：强硬减仓最高；完整抄底只能half升open；反弹观察不升档。
+            open_basis = ''
+        bond_note = f'10Y收益率近1月{y10_1m:+.0f}bp快速上行=资金趋紧，关窗'
+    elif _window_number(y10_1m) and y10_1m <= -10:
+        bond_note = f'10Y收益率近1月{y10_1m:+.0f}bp下行=资金面偏松（仅备注）'
+
     osc = data.get('broadOsc') or {}
     sell_alerts = osc.get('sellAlerts') or []
     buy_windows = osc.get('buyWindows') or []
@@ -2171,23 +2096,17 @@ def build_long_window(data):
         open_basis = ''
         osc_note = '🚨 强硬减仓警报：' + '、'.join(sell_alerts)
     elif buy_windows:
-        if w == 'half':
+        if not all_high and not bond_tight:
+            if w != 'open':
+                open_basis = 'boll_reversal'
             w = 'open'
-            open_basis = 'boll_reversal'
-            osc_note = '完整抄底窗口：' + '、'.join(buy_windows) + '→寻找板块题材个股'
-        elif w == 'closed':
-            osc_note = '完整抄底窗口：' + '、'.join(buy_windows) + '与高层门控冲突，仅观察'
+            osc_note = '完整抄底窗口：' + '、'.join(buy_windows) + '→开窗'
         else:
-            osc_note = '完整抄底窗口：' + '、'.join(buy_windows) + '→寻找板块题材个股'
+            osc_note = '完整抄底窗口：' + '、'.join(buy_windows) + '与风险门控冲突，仅观察'
     if not sell_alerts and rebound_watch:
-        rebound_note = '超跌反弹观察：' + '、'.join(rebound_watch) + '（抢反弹性质，非趋势级做多，不升档）'
+        rebound_note = '超跌反弹观察：' + '、'.join(rebound_watch) + '（不单独开窗）'
         osc_note = osc_note + '；' + rebound_note if osc_note else rebound_note
 
-    # 完整抄底可把普通半窗升为开窗，但普遍高估值仍须在升档后再次封顶。
-    if w == 'open' and valuation['risk']:
-        w = 'half'
-        open_basis = ''
-        valuation_effect = '至少两个宽基高估，普通窗（含完整抄底升档）最高半窗'
     standard_window = w
     current_date = (osc.get('trade_date') or (data.get('sectorFlows') or {}).get('trade_date') or '').replace('-', '')
     idx_cache = _load_json_cache(BROAD_IDX_CACHE_PATH, {})
@@ -2195,7 +2114,6 @@ def build_long_window(data):
                            if r and r[0] <= current_date})
     observation = dict(data.get('broadObservation') or {})
     extreme = _extreme_rebound_decision(observation, current_date, previous_window, trading_days)
-    # 普通标准逻辑完整保留在standardWindow；RSI6新门最后覆盖，不受估值等普通窗风险门否决。
     observation_active = bool(extreme['active'])
     oversold_watch = {**observation, 'effectiveActive': observation_active, 'blockedBy': []}
     if extreme['active']:
@@ -2206,9 +2124,7 @@ def build_long_window(data):
 
     reason_parts = [f"水温{temp or '—'}（{verdict or '—'}）",
                     '宽基形态：' + '，'.join(f"{names[c]}{states[c]}" for c in BROAD_TOP3),
-                    '估值：' + valuation['summary'], '抛售衰竭：' + exhaustion['summary']]
-    if valuation_effect:
-        reason_parts.append(valuation_effect)
+                    '位置：' + position['summary'], '估值：' + valuation['summary'], valuation_effect]
     if osc_note:
         if sell_alerts:
             reason_parts.insert(0, osc_note)
@@ -2217,20 +2133,15 @@ def build_long_window(data):
     if bond_note:
         reason_parts.append(bond_note)
     if w == 'closed':
-        reason_parts.append('大级别无做多窗口，下级信号降级为观察')
-    elif w == 'open':
-        if extreme['active']:
-            reason_parts.append('当周动态RSI6进入20以下区域，不是普通趋势开窗；周内会变化')
-        elif open_basis == 'valuation_pattern':
-            reason_parts.append('低估值与形态共振开窗，仍按普通窗管理风险')
-        elif open_basis == 'valuation_selling_exhaustion':
-            reason_parts.append('低估值与抛售衰竭共振开窗，属于底部修复基础，不保证反弹或反转')
-        elif open_basis == 'boll_reversal':
-            reason_parts.append('完整抄底信号升档开窗')
-        elif open_basis == 'warm_pattern':
-            reason_parts.append('水温偏暖且宽基临近/突破，做多窗口打开')
-    else:
-        reason_parts.append('半窗：谨慎关注，仓位与信号强度自行降档')
+        reason_parts.append('关窗：下级信号仅观察')
+    elif extreme['active']:
+        reason_parts.append('RSI6极端临时窗：不是趋势反转确认，周内会变化')
+    elif open_basis == 'low_position_valuation':
+        reason_parts.append('开窗：低位叠加当前估值可接受，反弹赢面占优，但不保证反弹')
+    elif open_basis == 'boll_reversal':
+        reason_parts.append('开窗：完整抄底信号确认')
+    elif open_basis == 'warm_pattern':
+        reason_parts.append('开窗：水温偏暖且宽基临近/突破')
     data['longWindow'] = {
         'window': w, 'standardWindow': standard_window,
         'windowType': 'extreme_rebound' if extreme['active'] else 'standard',
@@ -2238,8 +2149,8 @@ def build_long_window(data):
         'temp': temp, 'verdict': verdict,
         'broadStates': {names[c]: states[c] for c in BROAD_TOP3},
         'nearPivot': bool(near), 'allHigh': bool(all_high),
-        'valuationGate': {**valuation, 'effect': valuation_effect or '未改变窗口等级'},
-        'sellingExhaustion': exhaustion,
+        'pricePosition': position,
+        'valuationGate': {**valuation, 'effect': valuation_effect},
         'bondY10_1m': y10_1m, 'bondNote': bond_note,
         'oscSellAlerts': sell_alerts, 'oscBuyWindows': buy_windows,
         'oscReboundWatch': rebound_watch, 'oscNote': osc_note,
@@ -2248,21 +2159,15 @@ def build_long_window(data):
         'startedDate': extreme['startedDate'], 'remainingDays': extreme['remainingDays'],
         'extremeRebound': extreme, 'oversoldValuationWatch': oversold_watch,
         'reason': '；'.join(reason_parts),
-        'note': ('普通standardWindow由水温、宽基形态、历史/绝对估值权重、抛售衰竭、10Y收益率及BOLL99·RSI14共同计算。'
-                 '历史低估/偏低与绝对低估均须至少两个宽基，各计1权重，任一形成即具备有效估值支撑；'
-                 '有效估值支撑+临近/突破，或有效估值支撑+低位缩量两融出清，可把普通冷窗加权至开窗。'
-                 '只有估值、形态或抛售衰竭之一为半窗；至少两个宽基历史高估形成普遍高估风险，普通窗最高半窗。'
-                 '抛售衰竭是底部反弹/反转基础，不等于反转确认。'
-                 '随后独立检查六宽基包含最新交易日所在未完结周的Wilder RSI6：任一指数当周动态RSI6≤20且行情日等于本批有效日，'
-                 '最后覆盖为open并标extreme_rebound/temporary；普通窗风险与估值均不否决此临时窗。'
-                 '只有处于≤20区域时active，全部>20即关闭，不延续旧active状态。'
+        'note': ('普通窗只输出open/closed：三大宽基至少2只当前或近一年低位，且六宽基至少2只'
+                 'PE_TTM≤15、PB≤1.5，即低位估值开窗；不再使用十年分位、历史高低估、估值评分或抛售衰竭组合。'
+                 '暖水温+临近/突破、无风险冲突的完整抄底也可开窗；10Y快速上行和强硬减仓优先关窗。'
+                 '六宽基当周动态RSI6≤20仍独立覆盖为extreme_rebound/temporary，不解释为趋势反转。'
                  '周内数值会变化。所有信号仅供研究，非投资建议。'),
     }
-    # 所有原硬规则完成后再附加数值水温；apply不回写temp/window等任何门控字段。
     apply_futures_spot_water(data)
     print(f"  longWindow: {w}（standard={standard_window}；basis={open_basis or '—'}；水温{temp or '—'}；"
-          f"{'，'.join(names[c] + states[c] for c in BROAD_TOP3)}；{extreme['reason']}；"
-          f"{observation.get('reason') or '无观察窗数据'}）")
+          f"位置{position['lowCount']}只；估值{valuation['acceptableCount']}只；{extreme['reason']}）")
 
 
 # ══════════ 板块形态判定（2026-10-25 指数门槛放宽，个股精扫不变）══════════
@@ -3840,21 +3745,18 @@ def build_funnel(data):
 
     # ── 第0步 做多窗口 ──
     lw = data.get('longWindow') or {}
-    w = lw.get('window') or 'half'
-    lamp0 = {'open': '🟢', 'half': '🟡', 'closed': '🔴'}[w]
+    w = 'open' if lw.get('window') == 'open' else 'closed'
+    lamp0 = '🟢' if w == 'open' else '🔴'
     extreme_open = lw.get('windowType') == 'extreme_rebound'
     open_conclusions = {
-        'valuation_pattern': '窗口打开：低估值+宽基临近/突破形态共振，可以做多',
-        'valuation_selling_exhaustion': '窗口打开：低估值+低位缩量两融出清，按底部修复基础做多，不等于反转确认',
-        'boll_reversal': '窗口打开：完整抄底信号升档，可以做多',
-        'warm_pattern': '窗口打开：水温偏暖+宽基临近买点，可以做多',
+        'low_position_valuation': '开窗：当前/近一年低位，绝对估值可接受，反弹赢面占优',
+        'boll_reversal': '开窗：完整抄底信号确认',
+        'warm_pattern': '开窗：水温偏暖且宽基临近买点',
     }
-    concl0 = ('当周动态RSI6进入20以下区域：任一六宽基单独触发极端临时窗；周内会变化，不是趋势反转或买点'
+    concl0 = ('开窗：当周动态RSI6极端修复临时窗，不等于趋势反转确认'
               if extreme_open else
-              {'open': open_conclusions.get(lw.get('standardOpenBasis'),
-                                          '窗口打开：普通窗条件满足，可以做多'),
-               'half': '半窗：只看不动，仓位与信号降档',
-               'closed': '窗口关闭：今天到此为止'}[w])
+              (open_conclusions.get(lw.get('standardOpenBasis'), '开窗：普通窗条件满足')
+               if w == 'open' else '关窗：当前低位或估值条件不足，只观察'))
     # 高股息逐指数榜和超跌估值只读现有证据，均不反向修改0步窗口。
     value_directions_summary = _oversold_value_directions_summary(data)
     if value_directions_summary:

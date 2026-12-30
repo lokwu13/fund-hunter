@@ -1325,9 +1325,7 @@ export interface FundData {
       historyStart?: string | null; sufficientHistory?: boolean; fresh?: boolean; ageDays?: number;
       peTtm: number | null; pb: number | null; pePct10y: number | null; pbPct10y: number | null;
       valuationLow: boolean; reason?: string; dataError?: string | null;
-      windowValuationLevel?: '低估' | '偏低' | '中性' | '高估' | '分化' | '未知';
-      windowValuationValid?: boolean; windowValuationSupportive?: boolean; windowValuationExpensive?: boolean;
-      windowAbsoluteLowValid?: boolean; windowAbsoluteLow?: boolean; windowAnyValuationSupport?: boolean;
+      windowValuationValid?: boolean; windowValuationAcceptable?: boolean;
     }>;
   };
   broadTrend?: {
@@ -1336,6 +1334,7 @@ export interface FundData {
     items: Array<{
       indexCode: string; indexName: string; etfCode: string; etfName: string;
       close: number; distHigh60: number; ret20: number | null; tier: string;
+      pricePct1y?: number | null; distHigh250?: number | null; positionLow?: boolean;
       share5Pct: number | null; share20Pct: number | null; shareNote: string;
       hvPct1y: number | null; status: string;
     }>;
@@ -1365,18 +1364,16 @@ export interface FundData {
     futuresTemperature?: '偏多' | '中性' | '偏空';
     broadStates?: Record<string, string>;
     nearPivot?: boolean; allHigh?: boolean;
+    pricePosition?: {
+      support: boolean; lowCount: number; lowIndices: string[]; summary: string; rule: string;
+      items: Array<{ indexCode: string; indexName: string; tier?: string; pricePct1y?: number | null;
+        distHigh250?: number | null; positionLow: boolean }>;
+    };
     valuationGate?: {
-      support: boolean; absoluteSupport: boolean; effectiveSupport: boolean; score: number; risk: boolean;
-      supportCount: number; absoluteLowCount: number; highCount: number;
-      supportIndices: string[]; absoluteLowIndices: string[]; highIndices: string[];
+      support: boolean; acceptableCount: number; acceptableIndices: string[];
       summary: string; rule: string; effect: string;
     };
-    sellingExhaustion?: {
-      active: boolean; aligned: boolean; trendDate?: string; oscDate?: string;
-      lowPriceIndices: string[]; lowVolumeIndices: string[]; lowPriceCount: number; lowVolumeCount: number;
-      marginStreak: number; marginDown: boolean; summary: string; rule: string;
-    };
-    standardOpenBasis?: 'valuation_pattern' | 'valuation_selling_exhaustion' | 'warm_pattern' | 'boll_reversal' | null;
+    standardOpenBasis?: 'low_position_valuation' | 'warm_pattern' | 'boll_reversal' | null;
     bondY10_1m?: number | null; bondNote?: string;
     startedDate?: string | null; remainingDays?: number;
     extremeEvidence?: Array<any>; triggerIndices?: string[];
