@@ -2417,6 +2417,12 @@ ROTATION_STAT_WINDOW = 10     # 上榜次数统计窗口
 ROTATION_OVERHEAT_HITS = 4    # ≥4次/10日 = 过热（2026-09-29 用户批准自 5 下调，房产服务类高频上榜纳入惩罚）
 ROTATION_OVERHEAT_STREAK = 3  # 连续≥3天 = 过热
 ROTATION_MID_HITS = 3         # 3次/10日 = 中段
+# 第3步入选分只惩罚轮动节奏，不篡改经典形态分，也不改变入围/共振/排雷资格。
+ROTATION_PENALTY_BASE = 8
+ROTATION_PENALTY_HIT_STEP = 3
+ROTATION_PENALTY_STREAK_BASE = 6
+ROTATION_PENALTY_STREAK_STEP = 2
+ROTATION_PENALTY_MAX = 25
 
 # 东财行业板块涨幅榜快照缓存（第二口径，2026-09-29 用户批准双轨）：
 # 东财只有当日快照无历史回补——每晚积累一列，随 workflow 提交回写延续。
@@ -3428,13 +3434,63 @@ def _classic_pattern_assessment(item):
     return _classic_swing_vcp_assessment(item, swing) if swing else None
 
 
+def _rotation_overheat_penalty(stat):
+    """把轮动过热程度换成0~25分惩罚；10日累计涨幅只展示，不抵减频繁上榜风险。"""
+    if not stat or not stat.get('overheat'):
+        return {'penalty': 0, 'rawPenalty': 0, 'capped': False}
+    hits = int(_classic_number(stat.get('hits10')) or 0)
+    streak = int(_classic_number(stat.get('streak')) or 0)
+    hit_extra = max(0, hits - ROTATION_OVERHEAT_HITS) * ROTATION_PENALTY_HIT_STEP
+    streak_extra = (ROTATION_PENALTY_STREAK_BASE
+                    + max(0, streak - ROTATION_OVERHEAT_STREAK) * ROTATION_PENALTY_STREAK_STEP
+                    if streak >= ROTATION_OVERHEAT_STREAK else 0)
+    raw = ROTATION_PENALTY_BASE + hit_extra + streak_extra
+    return {'penalty': min(ROTATION_PENALTY_MAX, raw), 'rawPenalty': raw,
+            'capped': raw > ROTATION_PENALTY_MAX}
+
+
+def _rotation_admission_assessment(item, sector_names, rot_map):
+    """行业与全部真实概念取最大单项惩罚，避免一股多概念被重复扣分。"""
+    matches = []
+    for name in dict.fromkeys(x for x in sector_names if x):
+        stat = rot_map.get(name)
+        if not stat or not stat.get('overheat'):
+            continue
+        penalty = _rotation_overheat_penalty(stat)
+        matches.append({'sector': name, 'hits10': stat.get('hits10'),
+                        'streak': stat.get('streak'), 'cum10': stat.get('cum10'), **penalty})
+    matches.sort(key=lambda x: (-x['penalty'], -(x['hits10'] or 0),
+                                -(x['streak'] or 0), x['sector']))
+    penalty = matches[0]['penalty'] if matches else 0
+    classic = _classic_number(item.get('classicScore'))
+    admission = max(0, round(classic - penalty, 2)) if classic is not None else None
+    evidence = None
+    if matches:
+        dominant = matches[0]
+        evidence = {
+            'sectors': matches, 'dominantSector': dominant['sector'],
+            'rule': (f'过热基础-{ROTATION_PENALTY_BASE}；10日上榜每多于{ROTATION_OVERHEAT_HITS}次再-'
+                     f'{ROTATION_PENALTY_HIT_STEP}；当前连续≥{ROTATION_OVERHEAT_STREAK}天另-'
+                     f'{ROTATION_PENALTY_STREAK_BASE}，每多1天再-{ROTATION_PENALTY_STREAK_STEP}；'
+                     f'单项封顶-{ROTATION_PENALTY_MAX}，行业与概念不叠加'),
+            'note': (f"{dominant['sector']}：10日上榜{dominant['hits10']}次/连续{dominant['streak']}天，"
+                     f"轮动惩罚-{penalty}" +
+                     (f'；经典形态分{classic:g}→入选分{admission:g}' if classic is not None and admission is not None
+                      else '；经典形态分缺失，入选分留空')),
+        }
+    return {'rotationPenalty': penalty, 'admissionScore': admission,
+            'rotationPenaltyEvidence': evidence}
+
+
 def _pattern_classic_sort_key(item, track_rank=None):
-    """保持轨道/瑕疵/形态/资金优先级，只在同层内以经典度和距枢轴排序。"""
+    """保持轨道/瑕疵/形态/资金优先级，同层按轮动调整后的入选分与距枢轴排序。"""
     key = [track_rank.get(item.get('track'), 3)] if track_rank is not None else []
     money = item.get('moneyConfirmation')
     money_ready = (money.get('confirmed') if isinstance(money, dict)
                    else (item.get('mfDays') or 0) >= 6)
-    score = _classic_number(item.get('classicScore'))
+    score = _classic_number(item.get('admissionScore'))
+    if score is None:
+        score = _classic_number(item.get('classicScore'))
     bp = item.get('buyPoint') or {}
     distance = _classic_number(bp.get('distanceToPivotPct'))
     if distance is None:
@@ -3899,6 +3955,7 @@ def build_funnel(data):
         sm_days = _smart_money_days(it['code'])
         decision = _funnel_pattern_decision(it, sm_days)
         classic = _classic_pattern_assessment(it) or {}
+        classic.update(_rotation_admission_assessment({**it, **classic}, sector_candidates, rot_map))
         cherry = decision['cherry']
         track = 'reson' if reson else ('cherry' if cherry else 'reserve')
         sector_fit = it.get('sectorFit')

@@ -1131,6 +1131,11 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                     {it.classicLabel}·{it.classicScore}
                                   </span>
                                 )}
+                                {it.rotationPenalty > 0 && it.admissionScore != null && (
+                                  <span title={`${it.rotationPenaltyEvidence?.note || ''}\n${it.rotationPenaltyEvidence?.rule || ''}`} className="inline-block ml-1 rounded border border-rose-200 bg-rose-50 px-1 py-0.5 text-[9px] font-semibold text-rose-700">
+                                    入选{it.admissionScore}·轮动-{it.rotationPenalty}
+                                  </span>
+                                )}
                                 <span className="inline-block ml-1 align-middle"><ChipShadowBadge chip={it.chipShadow} /></span>
                                 {isDefect && (
                                   <p className="text-[9px] font-semibold text-amber-700 bg-amber-100/70 rounded px-1 py-0.5 mt-1">

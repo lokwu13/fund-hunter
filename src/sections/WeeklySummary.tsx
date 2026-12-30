@@ -530,6 +530,11 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                   {r.classicLabel}·{r.classicScore}
                                 </Badge>
                               )}
+                              {r.rotationPenalty > 0 && r.admissionScore != null && (
+                                <Badge variant="outline" title={`${r.rotationPenaltyEvidence?.note || ''}\n${r.rotationPenaltyEvidence?.rule || ''}`} className="text-[9px] h-4 px-1 border-rose-200 text-rose-700 bg-rose-50">
+                                  入选{r.admissionScore}·轮动-{r.rotationPenalty}
+                                </Badge>
+                              )}
                               <ChipShadowBadge chip={r.chipShadow} />
                               <span className="text-[11px] text-slate-600">枢轴{r.pivot ?? '—'}</span>
                               <span className="text-[11px] text-slate-600">距枢轴{r.distPct ?? '—'}%</span>

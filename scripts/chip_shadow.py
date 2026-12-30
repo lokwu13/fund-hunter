@@ -441,12 +441,17 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
     for row in rows:
         chip = assessments[row['code']]
         classic = _num(row.get('classicScore'))
-        # 经典度缺失时不让筹码分伪造一个经典度；缺数据同样保持原排序。
-        composites[row['code']] = classic + chip['scoreForSort'] if classic is not None and chip['score'] is not None else classic
+        admission = _num(row.get('admissionScore'))
+        base_score = admission if admission is not None else classic
+        # 以轮动调整后的入选分为基底；原经典形态分不变，缺数据不伪造分数。
+        composites[row['code']] = (base_score + chip['scoreForSort']
+                                   if base_score is not None and chip['score'] is not None else base_score)
     def shadow_key(row):
         if classic_sort_key is None:
             return (baseline_rank[row['code']],)
-        return classic_sort_key({**row, 'classicScore': composites[row['code']]}, track_rank)
+        composite = composites[row['code']]
+        return classic_sort_key({**row, 'classicScore': composite,
+                                 'admissionScore': composite}, track_rank)
     shadow = sorted(rows, key=shadow_key)
     shadow_rank = {row['code']: index + 1 for index, row in enumerate(shadow)}
     for row in rows:

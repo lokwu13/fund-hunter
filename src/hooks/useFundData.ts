@@ -829,6 +829,17 @@ export interface FundData {
       patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | 'qualified' | 'fuzzy';
       patternLabel?: string;
       classicScore?: number;
+      admissionScore?: number | null;
+      rotationPenalty?: number;
+      rotationPenaltyEvidence?: {
+        dominantSector: string;
+        rule: string;
+        note: string;
+        sectors: Array<{
+          sector: string; hits10: number; streak: number; cum10: number | null;
+          penalty: number; rawPenalty: number; capped: boolean;
+        }>;
+      } | null;
       chipShadow?: ChipShadowEvidence;
       chipBaselineRank?: number;
       chipShadowRank?: number;
