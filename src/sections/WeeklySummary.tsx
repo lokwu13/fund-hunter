@@ -292,14 +292,20 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                       {st.key === 'window' && data.broadObservation && (
                         <div className="mb-2 rounded-lg border border-sky-100 bg-sky-50/50 px-2 py-1.5">
                           <p className="text-[10px] font-semibold text-sky-800">
-                            当周动态RSI6进入20以下区域：{data.broadObservation.qualifiedCount}只触发（任一即可） · 最新{data.broadObservation.tradeDate || '日期缺失'} · 周内会变化 · PE/PB只参考，不是开窗门
+                            当周动态RSI6进入20以下区域：{data.broadObservation.qualifiedCount}只触发（任一即可） · 最新{data.broadObservation.tradeDate || '日期缺失'} · 周内会变化 · 估值参与普通窗口，不否决RSI6极端临时窗
                           </p>
+                          {data.longWindow?.valuationGate && (
+                            <div className="mt-1 rounded border border-sky-100 bg-white/70 px-1.5 py-1 text-[10px] text-slate-600">
+                              <p className="font-semibold text-sky-800">{data.longWindow.valuationGate.summary}</p>
+                              <p className="mt-0.5">窗口作用：{data.longWindow.valuationGate.effect} · 分位采用各指数自身可得历史（最长10年）</p>
+                            </div>
+                          )}
                           <div className="mt-1 grid gap-1">
                             {data.broadObservation.items.map((r) => (
-                              <div key={r.indexCode} className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-slate-600" title={`${r.rsiReason || ''}；${r.valuationReason || ''}`}>
+                              <div key={r.indexCode} className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-slate-600" title={`${r.rsiReason || ''}；${r.valuationReason || ''}；${data.longWindow?.valuationGate?.rule || ''}`}>
                                 <span className={`font-semibold ${r.qualified ? 'text-emerald-700' : 'text-slate-700'}`}>{r.qualified ? '✓' : '—'} {r.indexName}</span>
                                 <span>当周动态RSI6 {r.dynamicWeeklyRsi6 ?? '—'}（{r.dynamicWeeklyRsiDate || '缺'}）· {r.inOversoldZone ? '处于20以下区域' : r.dynamicWeeklyFresh ? '未处于20以下区域' : '行情缺失或不新鲜'}</span>
-                                <span>参考：PE分位 {r.pePct10y ?? '—'}% · PB分位 {r.pbPct10y ?? '—'}%</span>
+                                <span>PE分位 {r.pePct10y ?? '—'}% · PB分位 {r.pbPct10y ?? '—'}% · 估值{r.windowValuationLevel || '未知'}（{r.valuationDate || '日期缺失'}，{r.historyStart || '起点缺失'}起/{r.observations ?? 0}日）</span>
                               </div>
                             ))}
                           </div>

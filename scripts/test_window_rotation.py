@@ -26,7 +26,15 @@ def quiet_extreme(*_args, **_kwargs):
 
 
 class LongWindowRegressionTests(unittest.TestCase):
-    def make_data(self, temp='🔴冷', state='无形态'):
+    @staticmethod
+    def valuation_item(code, name, pe, pb, fresh=True, sufficient=True):
+        return {
+            'indexCode': code, 'indexName': name, 'pePct10y': pe, 'pbPct10y': pb,
+            'fresh': fresh, 'sufficientHistory': sufficient, 'valuationDate': '20261229',
+            'historyStart': '20161229', 'observations': 2428,
+        }
+
+    def make_data(self, temp='🔴冷', state='无形态', valuations=None):
         return {
             'bondData': {
                 'marginTrading': {'temp': temp, 'verdict': '不支持' if '冷' in temp else '支持'},
@@ -40,17 +48,17 @@ class LongWindowRegressionTests(unittest.TestCase):
                 'trade_date': '2026-12-29', 'sellAlerts': [],
                 'buyWindows': [], 'reboundWatch': [],
             },
-            'broadObservation': {},
+            'broadObservation': {'items': valuations or []},
         }
 
-    def build(self, data):
+    def build(self, data, extreme=quiet_extreme):
         with patch.object(ud, '_load_json_cache', return_value={}), \
-                patch.object(ud, '_extreme_rebound_decision', side_effect=quiet_extreme), \
+                patch.object(ud, '_extreme_rebound_decision', side_effect=extreme), \
                 patch.object(ud, 'apply_futures_spot_water', lambda _data: None):
             ud.build_long_window(data)
         return data['longWindow']
 
-    def test_20261229_cold_margin_and_no_broad_pattern_close_window(self):
+    def test_20261229_cold_margin_no_pattern_and_no_valuation_stays_closed(self):
         result = self.build(self.make_data())
         self.assertEqual(result['window'], 'closed')
         self.assertEqual(result['standardWindow'], 'closed')
@@ -60,15 +68,86 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertEqual(result['oscBuyWindows'], [])
         self.assertEqual(result['oscSellAlerts'], [])
 
-    def test_cold_water_is_hard_gate_even_if_pattern_is_near_pivot(self):
+    def test_cold_water_with_near_pattern_is_half_not_hard_closed(self):
         result = self.build(self.make_data(state='临近枢轴'))
         self.assertTrue(result['nearPivot'])
-        self.assertEqual(result['window'], 'closed')
+        self.assertEqual(result['window'], 'half')
 
     def test_warm_water_also_requires_near_pivot_or_breakout(self):
         self.assertEqual(self.build(self.make_data(temp='🟢暖'))['window'], 'half')
         self.assertEqual(self.build(self.make_data(temp='🟢暖', state='临近枢轴'))['window'], 'open')
         self.assertEqual(self.build(self.make_data(temp='🟢暖', state='突破确认'))['window'], 'open')
+
+    def test_20261229_real_valuation_snapshot_supports_half_window(self):
+        valuations = [
+            self.valuation_item('000016.SH', '上证50', 90.8, 70.5),
+            self.valuation_item('000300.SH', '沪深300', 58.4, 26.7),
+            self.valuation_item('000510.SH', '中证A500', 39.6, 22.7),
+            self.valuation_item('000905.SH', '中证500', 46.5, 44.3),
+            self.valuation_item('000688.SH', '科创50', 5.6, 80.6),
+            self.valuation_item('399673.SZ', '创业板50', 0.1, 3.6),
+        ]
+        result = self.build(self.make_data(valuations=valuations))
+        gate = result['valuationGate']
+        self.assertEqual(result['window'], 'half')
+        self.assertEqual(result['standardWindow'], 'half')
+        self.assertTrue(gate['support'])
+        self.assertFalse(gate['risk'])
+        self.assertEqual(gate['supportCount'], 2)
+        self.assertEqual(gate['highCount'], 1)
+        self.assertEqual(gate['supportIndices'], ['中证A500', '创业板50'])
+        levels = {x['indexName']: x['windowValuationLevel'] for x in gate['items']}
+        self.assertEqual(levels, {'上证50': '高估', '沪深300': '中性', '中证A500': '偏低',
+                                  '中证500': '中性', '科创50': '分化', '创业板50': '低估'})
+
+    def test_one_low_valuation_index_cannot_create_market_support(self):
+        data = self.make_data(valuations=[self.valuation_item('399673.SZ', '创业板50', 0.1, 3.6)])
+        result = self.build(data)
+        self.assertFalse(result['valuationGate']['support'])
+        self.assertEqual(result['valuationGate']['supportCount'], 1)
+        self.assertEqual(result['window'], 'closed')
+
+    def test_two_high_indices_cap_warm_and_boll_upgrade_and_close_cold(self):
+        highs = [
+            self.valuation_item('000016.SH', '上证50', 90.8, 70.5),
+            self.valuation_item('000300.SH', '沪深300', 80.0, 75.0),
+        ]
+        warm = self.make_data(temp='🟢暖', state='临近枢轴', valuations=highs)
+        warm['broadOsc']['buyWindows'] = ['沪深300']
+        result = self.build(warm)
+        self.assertTrue(result['valuationGate']['risk'])
+        self.assertEqual(result['standardWindow'], 'half')
+        self.assertIn('含完整抄底升档', result['valuationGate']['effect'])
+        cold = self.build(self.make_data(state='临近枢轴', valuations=highs))
+        self.assertEqual(cold['window'], 'closed')
+
+    def test_divergence_missing_stale_and_short_history_are_not_scored(self):
+        items = [
+            self.valuation_item('000688.SH', '科创50', 5.6, 80.6),
+            self.valuation_item('000300.SH', '沪深300', None, 20.0),
+            self.valuation_item('000016.SH', '上证50', 10.0, 10.0, fresh=False),
+            self.valuation_item('000510.SH', '中证A500', 10.0, 10.0, sufficient=False),
+        ]
+        gate = ud._broad_window_valuation(items)
+        self.assertEqual([x['windowValuationLevel'] for x in gate['items']],
+                         ['分化', '未知', '未知', '未知'])
+        self.assertFalse(gate['support'])
+        self.assertFalse(gate['risk'])
+        self.assertEqual(gate['supportCount'], 0)
+        self.assertEqual(gate['highCount'], 0)
+
+    def test_extreme_rsi_window_still_overrides_universal_high_valuation(self):
+        def active_extreme(*_args, **_kwargs):
+            return {**quiet_extreme(), 'active': True, 'reason': '测试：RSI6极端临时窗'}
+        highs = [
+            self.valuation_item('000016.SH', '上证50', 90.8, 70.5),
+            self.valuation_item('000300.SH', '沪深300', 80.0, 75.0),
+        ]
+        result = self.build(self.make_data(valuations=highs), extreme=active_extreme)
+        self.assertEqual(result['standardWindow'], 'closed')
+        self.assertEqual(result['window'], 'open')
+        self.assertEqual(result['windowType'], 'extreme_rebound')
+        self.assertTrue(result['temporary'])
 
 
 class RotationPenaltyTests(unittest.TestCase):

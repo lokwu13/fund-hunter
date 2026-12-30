@@ -1919,7 +1919,7 @@ def _broad_valuation_gate(pro, trade_date):
         elif not sufficient:
             reason = f'估值历史仅{observations}日，不足{OBSERVATION_VALUATION_MIN_OBS}日，锁门'
         else:
-            reason = f'PE_TTM/PB十年分位={pe_pct:.1f}%/{pb_pct:.1f}%' + ('，均≤20%' if low else '，未同时≤20%')
+            reason = f'PE_TTM/PB自身历史（最长10年）分位={pe_pct:.1f}%/{pb_pct:.1f}%' + ('，均≤20%' if low else '，未同时≤20%')
         if error:
             reason += f'；本次更新失败，使用缓存：{error[:100]}'
         items.append({**base, 'peTtm': round(pe, 4), 'pb': round(pb, 4),
@@ -1929,13 +1929,13 @@ def _broad_valuation_gate(pro, trade_date):
                       'fresh': fresh, 'ageDays': age_days, 'valuationLow': low, 'reason': reason})
     _save_json_cache(BROAD_VALUATION_PATH, {
         'source': 'Tushare index_dailybasic', 'updated': td,
-        'method': '各宽基最新有效日前10年；PE_TTM/PB日频≤当前值占比；当前日计入；至少500个共同有效日',
+        'method': '各宽基最新有效日自身可得历史（最长10年）；PE_TTM/PB日频≤当前值占比；当前日计入；至少500个共同有效日',
         'rows': output_rows})
     return items
 
 
 def _broad_observation_decision(weekly_items, valuation_items, trade_date):
-    """任一六宽基当周动态RSI6<=20单独决定资格；估值不参与开窗。"""
+    """任一六宽基当周动态RSI6<=20决定临时窗资格；估值只参与普通standardWindow。"""
     weekly = {x['indexCode']: x for x in weekly_items or []}
     valuation = {x['indexCode']: x for x in valuation_items or []}
     items = []
@@ -1944,7 +1944,7 @@ def _broad_observation_decision(weekly_items, valuation_items, trade_date):
                                  'dynamicWeeklyRsi6': None, 'dynamicWeeklyRsiDate': None,
                                  'rsiPass': False, 'rsiReason': '当周动态周RSI6缺失'}
         v = valuation.get(code) or {'pePct10y': None, 'pbPct10y': None,
-                                    'valuationLow': False, 'reason': '估值缺失（仅参考）'}
+                                    'valuationLow': False, 'reason': '估值缺失（普通窗不计分）'}
         items.append({'indexCode': code, 'indexName': name, **w, **v,
                       'rsiReason': w.get('rsiReason'), 'valuationReason': v.get('reason'),
                       'reason': w.get('rsiReason'), 'qualified': bool(w.get('rsiPass'))})
@@ -1957,22 +1957,81 @@ def _broad_observation_decision(weekly_items, valuation_items, trade_date):
             'qualifiedIndices': triggers, 'items': items, 'reason': reason,
             'note': ('上证50、沪深300、中证A500、中证500、科创50、创业板50；任一指数包含最新交易日所在未完结周的'
                      'Wilder RSI6≤20且行情日等于本批有效日即满足；399300/000300不重复。'
-                     '开窗只看当前是否处于≤20区域；全部>20即关闭，不延续旧active状态。'
-                     'PE/PB仅参考，不参与开窗；本证据不是趋势反转或买点。')}
+                     '临时窗只看当前是否处于≤20区域；全部>20即关闭，不延续旧active状态。'
+                     'PE/PB参与普通standardWindow，但不否决RSI6极端临时窗；本证据不是趋势反转或买点。')}
 
 
 def build_broad_observation(pro, trade_date, data):
     effective = _effective_batch_trade_date(trade_date, data)
     idx_cache = _broad_idx_bars(pro, effective, codes=[c for c, _ in OBSERVATION_INDICES])
     weekly = _broad_weekly_rsi(effective, idx_cache)
-    # 估值仍展示，但其失败/分位/数量均不进入RSI6开窗链。
+    # 估值进入普通窗口矩阵，但其失败/分位/数量均不进入RSI6临时窗链。
     valuation = _broad_valuation_gate(pro, effective)
     data['broadObservation'] = _broad_observation_decision(weekly, valuation, effective)
     print('  broadObservation: ' + data['broadObservation']['reason'])
 
 
+WINDOW_VALUATION_LOW_MAX = 30.0
+WINDOW_VALUATION_MID_MAX = 50.0
+WINDOW_VALUATION_HIGH_MIN = 70.0
+WINDOW_VALUATION_SUPPORT_MIN = 2
+WINDOW_VALUATION_RISK_MIN = 2
+
+
+def _broad_window_valuation(items):
+    """六宽基自身历史（最长10年）PE/PB分位；只把共同低估/普遍高估用于普通窗口。"""
+    output = []
+    for item in items or []:
+        pe = item.get('pePct10y')
+        pb = item.get('pbPct10y')
+        valid = bool(item.get('fresh') and item.get('sufficientHistory')
+                     and isinstance(pe, (int, float)) and not isinstance(pe, bool)
+                     and isinstance(pb, (int, float)) and not isinstance(pb, bool))
+        level = '未知'
+        if valid:
+            if pe <= WINDOW_VALUATION_LOW_MAX and pb <= WINDOW_VALUATION_LOW_MAX:
+                level = '低估'
+            elif pe >= WINDOW_VALUATION_HIGH_MIN and pb >= WINDOW_VALUATION_HIGH_MIN:
+                level = '高估'
+            elif (pe <= WINDOW_VALUATION_MID_MAX and pb <= WINDOW_VALUATION_MID_MAX
+                  and min(pe, pb) <= WINDOW_VALUATION_LOW_MAX):
+                level = '偏低'
+            elif ((pe <= WINDOW_VALUATION_LOW_MAX and pb >= WINDOW_VALUATION_HIGH_MIN)
+                  or (pb <= WINDOW_VALUATION_LOW_MAX and pe >= WINDOW_VALUATION_HIGH_MIN)):
+                level = '分化'
+            else:
+                level = '中性'
+        supportive = level in ('低估', '偏低')
+        expensive = level == '高估'
+        output.append({**item, 'windowValuationLevel': level,
+                       'windowValuationValid': valid,
+                       'windowValuationSupportive': supportive,
+                       'windowValuationExpensive': expensive})
+    support_items = [x for x in output if x['windowValuationSupportive']]
+    high_items = [x for x in output if x['windowValuationExpensive']]
+    support = len(support_items) >= WINDOW_VALUATION_SUPPORT_MIN
+    risk = len(high_items) >= WINDOW_VALUATION_RISK_MIN
+    support_text = '、'.join(f"{x['indexName']}{x['windowValuationLevel']}" for x in support_items) or '无'
+    high_text = '、'.join(f"{x['indexName']}{x['windowValuationLevel']}" for x in high_items) or '无'
+    summary = (f'低估/偏低{len(support_items)}只（{support_text}）；高估{len(high_items)}只（{high_text}）；'
+               f"支撑需≥{WINDOW_VALUATION_SUPPORT_MIN}只={ '是' if support else '否'}，"
+               f"高估风险需≥{WINDOW_VALUATION_RISK_MIN}只={'是' if risk else '否'}")
+    return {
+        'items': output, 'support': support, 'risk': risk,
+        'supportCount': len(support_items), 'highCount': len(high_items),
+        'supportIndices': [x['indexName'] for x in support_items],
+        'highIndices': [x['indexName'] for x in high_items],
+        'summary': summary,
+        'rule': (f'各指数自身历史最长10年PE_TTM/PB分位；双指标均≤{WINDOW_VALUATION_LOW_MAX:.0f}%为低估，'
+                 f'双指标均≤{WINDOW_VALUATION_MID_MAX:.0f}%且至少一项≤{WINDOW_VALUATION_LOW_MAX:.0f}%为偏低，'
+                 f'双指标均≥{WINDOW_VALUATION_HIGH_MIN:.0f}%为高估，一低一高为分化。'
+                 f'至少{WINDOW_VALUATION_SUPPORT_MIN}只低估/偏低才形成市场估值支撑；至少'
+                 f'{WINDOW_VALUATION_RISK_MIN}只高估才形成普遍高估风险。缺失/陈旧/样本不足为未知，不计分。'),
+    }
+
+
 def build_long_window(data):
-    """普通门与任务87保持不变；任务102补充无5日限制的超卖低估值观察窗。"""
+    """普通窗由水温、形态与六宽基估值共同决定；RSI6极端临时窗保持独立。"""
     previous_window = dict(data.get('longWindow') or {})
     temp = ((data.get('bondData') or {}).get('marginTrading') or {}).get('temp') or ''
     verdict = ((data.get('bondData') or {}).get('marginTrading') or {}).get('verdict') or ''
@@ -1982,10 +2041,29 @@ def build_long_window(data):
     names = {'000016.SH': '上证50', '000300.SH': '沪深300', '000905.SH': '中证500'}
     near = any(s in ('临近枢轴', '突破确认') for s in states.values())
     all_high = bool(states) and all(s in ('高位发散', '破位', '无数据') for s in states.values())
-    if '冷' in temp or all_high:
+    observation = dict(data.get('broadObservation') or {})
+    valuation = _broad_window_valuation(observation.get('items') or [])
+    observation['items'] = valuation['items']
+    data['broadObservation'] = observation
+    valuation_effect = ''
+    if all_high:
         w = 'closed'
+        valuation_effect = '三大宽基均为高位发散/破位/无数据，形态风险优先，估值不抬升窗口'
+    elif '冷' in temp:
+        if valuation['risk']:
+            w = 'closed'
+            valuation_effect = '冷水温且至少两个宽基高估，关窗；低位形态或局部低估不抵消普遍高估'
+        elif near or valuation['support']:
+            w = 'half'
+            valuation_effect = ('冷水温但有宽基临近/突破，保留半窗，不直接开普通窗' if near else
+                                '冷水温且无临近形态，但至少两个宽基低估/偏低，由关窗调整为估值支撑半窗')
+        else:
+            w = 'closed'
+            valuation_effect = '冷水温，且没有临近/突破形态或两个宽基共同低估支撑，关窗'
     elif '暖' in temp and near:
-        w = 'open'
+        w = 'half' if valuation['risk'] else 'open'
+        if valuation['risk']:
+            valuation_effect = '水温与形态虽支持，但至少两个宽基高估，普通窗由开窗降为半窗'
     else:
         w = 'half'
     # 债券相互关系：收益率快速上行=资金紧，降一档；快速下行=资金松，仅备注
@@ -2020,6 +2098,10 @@ def build_long_window(data):
         rebound_note = '超跌反弹观察：' + '、'.join(rebound_watch) + '（抢反弹性质，非趋势级做多，不升档）'
         osc_note = osc_note + '；' + rebound_note if osc_note else rebound_note
 
+    # 完整抄底可把普通半窗升为开窗，但普遍高估值仍须在升档后再次封顶。
+    if w == 'open' and valuation['risk']:
+        w = 'half'
+        valuation_effect = '至少两个宽基高估，普通窗（含完整抄底升档）最高半窗'
     standard_window = w
     current_date = (osc.get('trade_date') or (data.get('sectorFlows') or {}).get('trade_date') or '').replace('-', '')
     idx_cache = _load_json_cache(BROAD_IDX_CACHE_PATH, {})
@@ -2027,7 +2109,7 @@ def build_long_window(data):
                            if r and r[0] <= current_date})
     observation = dict(data.get('broadObservation') or {})
     extreme = _extreme_rebound_decision(observation, current_date, previous_window, trading_days)
-    # 普通标准逻辑完整保留在standardWindow；RSI6新门最后覆盖，不受旧风险门否决。
+    # 普通标准逻辑完整保留在standardWindow；RSI6新门最后覆盖，不受估值等普通窗风险门否决。
     observation_active = bool(extreme['active'])
     oversold_watch = {**observation, 'effectiveActive': observation_active, 'blockedBy': []}
     if extreme['active']:
@@ -2037,7 +2119,10 @@ def build_long_window(data):
         osc_note = (osc_note + '；' if osc_note else '') + extreme['reason']
 
     reason_parts = [f"水温{temp or '—'}（{verdict or '—'}）",
-                    '宽基形态：' + '，'.join(f"{names[c]}{states[c]}" for c in BROAD_TOP3)]
+                    '宽基形态：' + '，'.join(f"{names[c]}{states[c]}" for c in BROAD_TOP3),
+                    '估值：' + valuation['summary']]
+    if valuation_effect:
+        reason_parts.append(valuation_effect)
     if osc_note:
         if sell_alerts:
             reason_parts.insert(0, osc_note)
@@ -2061,6 +2146,7 @@ def build_long_window(data):
         'temp': temp, 'verdict': verdict,
         'broadStates': {names[c]: states[c] for c in BROAD_TOP3},
         'nearPivot': bool(near), 'allHigh': bool(all_high),
+        'valuationGate': {**valuation, 'effect': valuation_effect or '未改变窗口等级'},
         'bondY10_1m': y10_1m, 'bondNote': bond_note,
         'oscSellAlerts': sell_alerts, 'oscBuyWindows': buy_windows,
         'oscReboundWatch': rebound_watch, 'oscNote': osc_note,
@@ -2069,10 +2155,12 @@ def build_long_window(data):
         'startedDate': extreme['startedDate'], 'remainingDays': extreme['remainingDays'],
         'extremeRebound': extreme, 'oversoldValuationWatch': oversold_watch,
         'reason': '；'.join(reason_parts),
-        'note': ('普通standardWindow规则不变：水温、宽基形态、10Y收益率及BOLL99·RSI14仍先照常计算。'
-                 '随后仅检查上证50、沪深300、中证A500、中证500、科创50、创业板50包含最新交易日所在未完结周的Wilder RSI6：'
-                 '任一指数当周动态RSI6≤20且行情日等于本批有效日，即最后覆盖为open，标extreme_rebound/temporary；'
-                 '冷水温、债券降级、旧顶部风险、强硬减仓、指数数量与PE/PB均不否决此新门。'
+        'note': ('普通standardWindow由水温、宽基形态、六宽基自身可得历史（最长10年）PE/PB分位、'
+                 '10Y收益率及BOLL99·RSI14共同计算；两融连降只形成冷水温证据，不再单独一票关窗。'
+                 '至少两个宽基低估/偏低形成估值支撑，至少两个高估形成普遍高估风险；'
+                 '冷＋估值支撑或临近/突破为半窗，冷＋普遍高估值关窗，普通窗遇普遍高估值最高半窗。'
+                 '随后独立检查六宽基包含最新交易日所在未完结周的Wilder RSI6：任一指数当周动态RSI6≤20且行情日等于本批有效日，'
+                 '最后覆盖为open并标extreme_rebound/temporary；普通窗风险与估值均不否决此临时窗。'
                  '只有处于≤20区域时active，全部>20即关闭，不延续旧active状态。'
                  '周内数值会变化。所有信号仅供研究，非投资建议。'),
     }

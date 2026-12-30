@@ -1325,6 +1325,8 @@ export interface FundData {
       historyStart?: string | null; sufficientHistory?: boolean; fresh?: boolean; ageDays?: number;
       peTtm: number | null; pb: number | null; pePct10y: number | null; pbPct10y: number | null;
       valuationLow: boolean; reason?: string; dataError?: string | null;
+      windowValuationLevel?: '低估' | '偏低' | '中性' | '高估' | '分化' | '未知';
+      windowValuationValid?: boolean; windowValuationSupportive?: boolean; windowValuationExpensive?: boolean;
     }>;
   };
   broadTrend?: {
@@ -1362,6 +1364,10 @@ export interface FundData {
     futuresTemperature?: '偏多' | '中性' | '偏空';
     broadStates?: Record<string, string>;
     nearPivot?: boolean; allHigh?: boolean;
+    valuationGate?: {
+      support: boolean; risk: boolean; supportCount: number; highCount: number;
+      supportIndices: string[]; highIndices: string[]; summary: string; rule: string; effect: string;
+    };
     bondY10_1m?: number | null; bondNote?: string;
     startedDate?: string | null; remainingDays?: number;
     extremeEvidence?: Array<any>; triggerIndices?: string[];

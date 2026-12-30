@@ -163,7 +163,7 @@ function sectorConclusion(data: any, step: any) {
 }
 
 const GUIDES: Record<string, string> = {
-  window: 'standardWindow照常计算；任一六宽基当周动态RSI6≤20且行情新鲜即最后覆盖open；周内会变化',
+  window: '普通窗=水温×形态×估值，两融连降不单独一票关窗；任一六宽基当周动态RSI6≤20且行情新鲜即最后覆盖open；周内会变化',
   broad: '宽基形态＋超买超卖＋ETF，只点触发项',
   sector: '核心沿用原严格门；观察层补漏但不升级共振；ETF仅用可靠映射',
   vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；底部反转须周线底部+完整资金+估值确认，日线瑕疵只入储备；高股息仅按各宽基自身周RSI6<20开榜',
