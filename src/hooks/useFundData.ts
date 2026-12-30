@@ -1639,8 +1639,25 @@ export interface FundData {
       title: string;
       content: string;
       url?: string;
+      sentiment?: 'positive' | 'negative' | 'neutral';
+      sentimentLabel?: '利多' | '利空' | '中性待判';
+      sentimentReason?: string;
     }>;
   }>;
+  fixedAnnouncementAlerts?: {
+    items: Array<{
+      stockCode: string;
+      stockName: string;
+      date: string;
+      title: string;
+      url?: string;
+      sentiment: 'positive' | 'negative';
+      sentimentLabel: '利多' | '利空';
+      sentimentReason: string;
+    }>;
+    pending: string[];
+    rule: string;
+  };
 }
 
 interface UseFundDataResult {

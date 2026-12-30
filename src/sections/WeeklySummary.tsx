@@ -25,7 +25,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
   const myStocks = data.stocks || [];
   const holdStocks = myStocks.filter((s) => s.group === 'hold');
   const watchStocks = myStocks.filter((s) => s.group === 'watch');
-  // 我的个股直接消费后端最终名单：固定四只 + 当日第3步动态股；退出股不再灰态常驻。
+  // 我的个股直接消费后端最终名单：固定三只 + 当日第3步动态股；退出股不再灰态常驻。
   const myETFs = data.myETF || [];
   const sectors = data.sectorCommentary || [];
 
@@ -767,7 +767,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
         </div>
       )}
 
-      {/* 我的个股：固定四只 + 当日第3步形态入围且未被第4步排雷的动态股 */}
+      {/* 我的个股：固定三只 + 当日第3步形态入围且未被第4步排雷的动态股 */}
       {(holdStocks.length > 0 || watchStocks.length > 0) && (
         <div id="my-stocks">
           <h3 className="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
@@ -776,7 +776,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
             <span className="text-[10px] font-normal text-slate-400">截至 {data.stockMembership?.tradeDate || data.updateTime}</span>
           </h3>
           <p className="text-[10px] text-slate-500 mb-3">
-            南微、心脉、中免、上海机场固定；其余按第3步形态＋第4步排雷每日进出，累计5日常驻规则已废止。
+            南微医学、上海机场、中国中免固定持股；心脉医疗已清仓移出固定池。其余按第3步形态＋第4步排雷每日进出，累计5日常驻规则已废止。
             当前固定 {myStocks.filter((s) => s.membership === 'fixed').length} 只，漏斗动态 {myStocks.filter((s) => s.membership === 'funnel').length} 只。
           </p>
           {data.auctionWatch && (
@@ -917,6 +917,33 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
             <FileText className="w-4 h-4 text-indigo-500" />
             我的个股 · 公告与动态
           </h3>
+          {data.fixedAnnouncementAlerts && (
+            <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" id="fixed-announcement-alerts">
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <span className="text-xs font-bold text-slate-800">固定持股公告提醒</span>
+                <span className="text-[10px] text-slate-500">标题初判，原文复核</span>
+              </div>
+              {data.fixedAnnouncementAlerts.items.length > 0 ? (
+                <div className="space-y-1">
+                  {data.fixedAnnouncementAlerts.items.map((item: any, i: number) => (
+                    <div key={`${item.stockCode}-${item.date}-${i}`} className="flex items-start gap-1.5 text-xs leading-relaxed">
+                      <Badge variant="outline" className={`text-[10px] h-4 px-1 mt-0.5 flex-shrink-0 ${item.sentiment === 'positive' ? 'border-rose-200 text-rose-700 bg-rose-50' : 'border-emerald-200 text-emerald-700 bg-emerald-50'}`} title={item.sentimentReason}>
+                        {item.sentimentLabel}
+                      </Badge>
+                      <span className="text-slate-500 flex-shrink-0">{item.stockName} {item.date}</span>
+                      {item.url ? (
+                        <a href={item.url} target="_blank" rel="noreferrer" className="text-slate-700 underline decoration-slate-300 underline-offset-2 hover:text-indigo-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500">{item.title}</a>
+                      ) : <span className="text-slate-700">{item.title}</span>}
+                    </div>
+                  ))}
+                </div>
+              ) : data.fixedAnnouncementAlerts.pending.length > 0 ? (
+                <p className="text-[11px] text-amber-700">部分固定持股公告待补抓，暂不能判断是否没有利多/利空提醒。</p>
+              ) : (
+                <p className="text-[11px] text-slate-500">暂无明确利多/利空公告提醒。</p>
+              )}
+            </div>
+          )}
           <Tabs key={data.holdingsNews.map((h) => h.stockCode).join('|')}
                 defaultValue={data.holdingsNews[0].stockCode} className="w-full">
             <div className="overflow-x-auto -mx-1 px-1">
@@ -981,9 +1008,16 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                               }`}>
                                 {item.type}
                               </Badge>
+                              {h.membership === 'fixed' && item.sentimentLabel && (
+                                <Badge variant="outline" className={`text-[10px] h-4 px-1 ${item.sentiment === 'positive' ? 'border-rose-200 text-rose-700 bg-rose-50' : item.sentiment === 'negative' ? 'border-emerald-200 text-emerald-700 bg-emerald-50' : 'border-slate-200 text-slate-500 bg-slate-50'}`} title={item.sentimentReason}>
+                                  {item.sentimentLabel}
+                                </Badge>
+                              )}
                               <span className="text-[10px] text-slate-400">{item.date}</span>
                             </div>
-                            <p className="text-xs font-semibold text-slate-700 truncate">{item.title}</p>
+                            {item.url ? (
+                              <a href={item.url} target="_blank" rel="noreferrer" className="block text-xs font-semibold text-slate-700 truncate hover:text-indigo-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500" title={item.title}>{item.title}</a>
+                            ) : <p className="text-xs font-semibold text-slate-700 truncate">{item.title}</p>}
                             <p className="text-[11px] text-slate-500 leading-relaxed line-clamp-2">{item.content}</p>
                           </div>
                         </div>

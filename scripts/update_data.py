@@ -47,14 +47,14 @@ INDICES = {
     '399006.SZ': {'key': 'cyIndex', 'name': '创业板指'},
 }
 
-# 我的个股：仅南微、心脉、中免、上海机场固定保留；其余全部随当日第3步
+# 我的个股：仅南微医学、上海机场、中国中免固定保留；其余全部随当日第3步
 # 形态名单（已在漏斗构建时排除第4步重大排雷股）动态进入/退出。
+# 心脉医疗已清仓，仅移出固定池；以后若重新通过第3步，仍按普通动态股处理。
 # 恒瑞不再固定，但其原“持股”属性在动态入围时保留；其他动态股默认观察。
 FIXED_STOCKS = {
     '688029.SH': {'name': '南微医学', 'industry': '医疗保健', 'group': 'hold', 'watchPrice': 0},
-    '688016.SH': {'name': '心脉医疗', 'industry': '医疗保健', 'group': 'hold', 'watchPrice': 0},
-    '601888.SH': {'name': '中国中免', 'industry': '旅游服务', 'group': 'watch', 'watchPrice': 0},
     '600009.SH': {'name': '上海机场', 'industry': '机场',     'group': 'hold', 'watchPrice': 0},
+    '601888.SH': {'name': '中国中免', 'industry': '旅游服务', 'group': 'hold', 'watchPrice': 0},
 }
 DYNAMIC_HOLD_CODES = {'600276.SH'}  # 恒瑞医药：仅在当日通过第3步且未排雷时出现
 STOCKS = {code: dict(info) for code, info in FIXED_STOCKS.items()}
@@ -371,6 +371,63 @@ def fetch_announcements(pro, trade_date, codes=None):
     return anns
 
 
+def _announcement_sentiment(item):
+    """公告标题关键词初判；歧义、完成性和否定句不强行归入单边。"""
+    title = str((item or {}).get('title') or (item or {}).get('content') or '').strip()
+    neutral_phrases = (
+        '不减持', '减持计划届满', '减持计划实施完毕', '减持计划期限届满', '减持股份结果',
+        '回购注销', '股权激励', '问询函回复', '回复问询函', '诉讼进展', '仲裁进展',
+    )
+    negative_phrases = (
+        '立案调查', '立案', '行政处罚', '处罚', '监管警示', '警示函', '问询函', '诉讼', '仲裁',
+        '减持', '退市', '违规', '业绩预亏', '预亏', '亏损', '大幅下滑', '业绩预减',
+        '终止', '风险提示', '被执行', '冻结',
+    )
+    positive_phrases = (
+        '增持', '回购', '中标', '重大合同', '签订合同', '获批', '注册证', '业绩增长',
+        '业绩预增', '扭亏', '利润分配', '现金分红', '分红派息', '获得批准', '通过审批',
+    )
+    for phrase in neutral_phrases:
+        if phrase in title:
+            return 'neutral', '中性待判', f'标题初判：含“{phrase}”，属否定、完成或歧义表述，需原文复核'
+    for phrase in negative_phrases:
+        if phrase in title:
+            return 'negative', '利空', f'标题初判：命中“{phrase}”'
+    for phrase in positive_phrases:
+        if phrase in title:
+            return 'positive', '利多', f'标题初判：命中“{phrase}”'
+    return 'neutral', '中性待判', '标题初判：未命中明确利多/利空关键词，需原文复核'
+
+
+def _with_announcement_sentiment(item):
+    enriched = dict(item or {})
+    sentiment, label, reason = _announcement_sentiment(enriched)
+    enriched.update({'sentiment': sentiment, 'sentimentLabel': label, 'sentimentReason': reason})
+    return enriched
+
+
+def build_fixed_announcement_alerts(news_entries):
+    """只汇总固定持股的明确标题初判；pending 单列，绝不解释成“无公告”。"""
+    alerts, pending = [], []
+    for entry in news_entries or []:
+        if entry.get('membership') != 'fixed' or entry.get('stockCode') not in FIXED_STOCKS:
+            continue
+        if entry.get('itemsStatus') == 'pending':
+            pending.append(entry.get('stockCode'))
+        for item in entry.get('items') or []:
+            enriched = _with_announcement_sentiment(item)
+            if enriched.get('sentiment') not in ('positive', 'negative'):
+                continue
+            alerts.append({
+                'stockCode': entry.get('stockCode'), 'stockName': entry.get('stockName'),
+                'date': enriched.get('date'), 'title': enriched.get('title'),
+                'url': enriched.get('url'), 'sentiment': enriched.get('sentiment'),
+                'sentimentLabel': enriched.get('sentimentLabel'),
+                'sentimentReason': enriched.get('sentimentReason'),
+            })
+    return {'items': alerts, 'pending': pending, 'rule': '仅固定持股；公告标题关键词初判，实际影响请阅读原文复核'}
+
+
 def build_holdings_news(anns_map, trade_date, codes=None):
     """按当前名单生成公告条目；未实际抓到的股票标 pending，不冒充“无公告”。"""
     entries = []
@@ -378,7 +435,8 @@ def build_holdings_news(anns_map, trade_date, codes=None):
     cutoff = (datetime.strptime(trade_date, '%Y%m%d') - timedelta(days=5)).strftime('%Y-%m-%d')
     for tc in selected:
         info = STOCKS[tc]
-        items = [it for it in (anns_map.get(tc) or []) if it.get('date', '') >= cutoff]
+        items = [_with_announcement_sentiment(it) for it in (anns_map.get(tc) or [])
+                 if it.get('date', '') >= cutoff]
         items.sort(key=lambda x: x['date'], reverse=True)
         entries.append({
             'stockCode': tc,
@@ -3179,7 +3237,7 @@ def _funnel_step3_rows(data):
 
 
 def _stock_universe_infos(data):
-    """固定四只 + data 当前第3步名单 → 有序个股元数据。"""
+    """固定三只 + data 当前第3步名单 → 有序个股元数据。"""
     infos = {code: dict(info) for code, info in FIXED_STOCKS.items()}
     hist = _load_json_cache(STEP3_HISTORY_PATH, {})
     meta = hist.get('stocks') or {}
@@ -3204,7 +3262,7 @@ def _stock_universe_infos(data):
 
 
 def apply_funnel_dynamic_universe(data):
-    """ nightly 取数前：固定四只 + 上一期第3步名单，保证连续股当晚继续全链跟踪。"""
+    """ nightly 取数前：固定三只 + 上一期第3步名单，保证连续股当晚继续全链跟踪。"""
     infos = _stock_universe_infos(data)
     STOCKS.clear()
     STOCKS.update(infos)
@@ -3325,7 +3383,7 @@ def sync_funnel_stock_membership(pro, trade_date, data, allow_network=True):
                           'industry': info['industry'],
                           'membership': 'fixed' if code in FIXED_STOCKS else 'funnel'})
             entry['itemsStatus'] = entry.get('itemsStatus') or 'ready'
-            entry['items'] = list(entry.get('items') or [])
+            entry['items'] = [_with_announcement_sentiment(it) for it in (entry.get('items') or [])]
         elif code in new_anns:
             entry = build_holdings_news(new_anns, trade_date, codes=[code])[0]
         else:
@@ -3335,6 +3393,7 @@ def sync_funnel_stock_membership(pro, trade_date, data, allow_network=True):
                      'itemsStatus': 'pending', 'items': []}
         news_entries.append(entry)
     data['holdingsNews'] = news_entries
+    data['fixedAnnouncementAlerts'] = build_fixed_announcement_alerts(news_entries)
 
     # 新成员融资/RS 可在下一次 nightly 全链计算；固定和连续成员保留本批结果。
     for key, code_field in (('marginWatch', 'code'), ('stockRS', 'code')):
@@ -3361,10 +3420,10 @@ def sync_funnel_stock_membership(pro, trade_date, data, allow_network=True):
         'quoteBackfilled': quote_backfilled,
         'quotePending': missing_quotes,
         'announcementsPending': [n['stockCode'] for n in news_entries if n.get('itemsStatus') == 'pending'],
-        'rule': '南微医学、心脉医疗、中国中免、上海机场固定；其余仅按当日第3步形态名单动态进出，重大排雷股已在漏斗中排除；累计5日常驻规则废止。',
+        'rule': '南微医学、上海机场、中国中免固定；心脉医疗已清仓移出固定池；其余仅按当日第3步形态名单动态进出，重大排雷股已在漏斗中排除；累计5日常驻规则废止。',
     }
     data['stockMembership'] = audit
-    print(f"  我的个股最终名单: 固定4 + 动态{len(dynamic_codes)}；新进入{len(entered)}，退出{len(exited)}；"
+    print(f"  我的个股最终名单: 固定{len(FIXED_STOCKS)} + 动态{len(dynamic_codes)}；新进入{len(entered)}，退出{len(exited)}；"
           f"行情待补{len(missing_quotes)}，公告待补{len(audit['announcementsPending'])}")
     return audit
 
@@ -13526,6 +13585,7 @@ def main():
     print("\n[5/17] Fetching announcements & building holdingsNews...")
     anns_map = fetch_announcements(pro, trade_date)
     data['holdingsNews'] = build_holdings_news(anns_map, trade_date)
+    data['fixedAnnouncementAlerts'] = build_fixed_announcement_alerts(data['holdingsNews'])
     total_anns = sum(len(e['items']) for e in data['holdingsNews'])
     print(f"  Built {len(data['holdingsNews'])} holdingsNews entries, {total_anns} announcements")
 
