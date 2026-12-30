@@ -1380,13 +1380,17 @@ export interface FundData {
     nearPivot?: boolean; allHigh?: boolean;
     indexWindows?: {
       openCount: number; openIndices: string[]; summary: string; rule: string; openScore: number;
+      modelVersion?: 'four_pillar_v1_trial' | string; trial?: boolean;
+      hkShortSelling?: { includedInScore: boolean; reason: string };
       liquidity: {
-        total: number; maxAbsEach: number; summary: string; rule: string;
+        total: number; maxAbsEach: number; summary: string; rule: string; component?: number;
         items: Array<{ key: string; label: string; score: number; fresh: boolean; reason: string }>;
       };
       items: Array<{
         indexCode: string; indexName: string; decision: 'open' | 'closed'; reference: string;
-        openBasis?: 'valuation_center' | null; windowType?: '估值窗' | null;
+        openBasis?: 'valuation_center' | 'four_pillar' | null;
+        windowType?: '估值窗' | '四层共振窗' | null;
+        blockers?: string[]; factorReady?: boolean;
         technicalReference?: {
           available: boolean; tradeDate?: string; weeklyClose?: number; summary?: string;
           weeklyRsi6?: number | null; rsi6Oversold?: boolean;
@@ -1395,6 +1399,18 @@ export interface FundData {
           weeklyMaBull?: boolean | null;
         };
         score: number | null; baseScore: number | null; liquidityAdjustment: number | null;
+        valuationComponent?: number | null; liquidityComponent?: number | null;
+        smartComponent?: number; iceComponent?: number;
+        legacyScore?: number | null; legacyDecision?: 'open' | 'closed';
+        smartMoney?: {
+          etf5Pct?: number | null; etf20Pct?: number | null; etfDate?: string | null;
+          etfValidCount?: number; etfTotalCount?: number; price20Down?: boolean; leftInflow?: boolean;
+        };
+        iceEvidence?: {
+          finIcePct?: number | null; finChange20Pct?: number | null; finDate?: string | null;
+          finFresh?: boolean; turnoverIcePct?: number | null; turnoverRatio?: number | null;
+          turnoverDate?: string | null; weeklyRsi6?: number | null;
+        };
         z: number | null; zone: string; peZ: number | null; pbZ: number | null;
         peTtm: number | null; pb: number | null;
         peMean5y: number | null; peLower5y: number | null; peUpper5y: number | null;
@@ -1403,7 +1419,7 @@ export interface FundData {
         valuationDate: string | null; reason: string;
       }>;
     };
-    standardOpenBasis?: 'valuation_center' | null;
+    standardOpenBasis?: 'valuation_center' | 'four_pillar' | null;
     bondY10_1m?: number | null; bondNote?: string;
     startedDate?: string | null; remainingDays?: number;
     extremeEvidence?: Array<any>; triggerIndices?: string[];

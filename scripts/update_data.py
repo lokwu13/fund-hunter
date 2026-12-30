@@ -1319,7 +1319,7 @@ def _effective_batch_trade_date(trade_date, data):
 
 
 def _broad_idx_bars(pro, trade_date, codes=None):
-    """默认9大宽基统一有效日增量；任务102可仅对观察窗五宽基复用，不改默认调用。"""
+    """统一有效日增量；第6列amount供四层成交冰点，旧5列缓存自动回补。"""
     td = str(trade_date).replace('-', '')
     cache = _load_json_cache(BROAD_IDX_CACHE_PATH, {})
     codes = list(codes) if codes is not None else [c for c, _, _, _ in BROAD_ETF_MAP]
@@ -1334,18 +1334,22 @@ def _broad_idx_bars(pro, trade_date, codes=None):
                     continue
                 date = str(r['trade_date'])
                 rows = cache.setdefault(tc, [])
+                amount = round(float(r['amount']), 1) if pd.notna(r.get('amount')) else None
                 if not rows or rows[-1][0] != date:
                     rows.append([date, round(float(r['close']), 3),
                                  round(float(r['high']), 3), round(float(r['low']), 3),
-                                 round(float(r['vol']), 1)])
+                                 round(float(r['vol']), 1), amount])
     except Exception as e:
         print(f"  Warning: broad idx daily batch failed for effective {td}: {e}")
     end_dt = datetime.strptime(td, '%Y%m%d')
     for tc in codes:
         rows = cache.get(tc, [])
         start = None
+        amount_backfill = any(len(r) < 6 for r in rows[-320:])
         if len(rows) < 1100:
             start = (end_dt - timedelta(days=2200)).strftime('%Y%m%d')
+        elif amount_backfill:
+            start = (end_dt - timedelta(days=600)).strftime('%Y%m%d')
         elif prior_last[tc] and prior_last[tc] < td:
             gap_days = (end_dt - datetime.strptime(prior_last[tc], '%Y%m%d')).days
             # 批量快照失败时即使只缺1天也逐只补；快照成功仅对长缺口补，避免每日9次重复调用。
@@ -1359,9 +1363,10 @@ def _broad_idx_bars(pro, trade_date, codes=None):
                     by_date = {r[0]: r for r in rows}
                     for _, r in df.sort_values('trade_date').iterrows():
                         date = str(r['trade_date'])
+                        amount = round(float(r['amount']), 1) if pd.notna(r.get('amount')) else None
                         by_date[date] = [date, round(float(r['close']), 3),
                                          round(float(r['high']), 3), round(float(r['low']), 3),
-                                         round(float(r['vol']), 1)]
+                                         round(float(r['vol']), 1), amount]
                     rows = [by_date[d] for d in sorted(by_date)]
                     cache[tc] = rows
                     print(f'  broad idx {tc}: incremental {start}~{td}, latest {rows[-1][0]}')
@@ -1908,7 +1913,20 @@ WINDOW_VALUATION_MIN_YEARS = 4
 WINDOW_VALUATION_MIN_OBS = 500
 WINDOW_VALUATION_A500_MIN_YEARS = 2
 WINDOW_VALUATION_A500_MIN_OBS = 400
-WINDOW_OPEN_SCORE = 70.0
+WINDOW_OPEN_SCORE = 60.0
+
+from window_four_pillars import WINDOW_ETF_MAP, build_market_evidence as _four_pillar_market_evidence
+
+
+def _window_market_evidence(data):
+    """读取本批既有缓存，不新增行情请求；缺数只记0分并在理由中明示。"""
+    reference = ((data.get('broadObservation') or {}).get('tradeDate')
+                 or (data.get('funnel') or {}).get('trade_date') or '')
+    observations = (data.get('broadObservation') or {}).get('items') or []
+    index_cache = _load_json_cache(BROAD_IDX_CACHE_PATH, {})
+    etf_cache = _etf_cache_load().get('watch') or {}
+    margin_daily = ((data.get('bondData') or {}).get('marginTrading') or {}).get('windowDaily') or []
+    return _four_pillar_market_evidence(observations, index_cache, etf_cache, margin_daily, reference)
 
 
 def _window_valuation_requirements(code):
@@ -2164,13 +2182,14 @@ def _window_liquidity(data):
          'reason': overseas_reason, 'change1mBp': round(us_change, 1) if us_change is not None else None},
     ]
     total = sum(x['score'] for x in items)
-    return {'items': items, 'total': total, 'maxAbsEach': 5,
-            'summary': f"流动性辅助修正{total:+d}分（债券{bond_score:+d}/国内{domestic_score:+d}/海外{overseas_score:+d}）",
-            'rule': '中国10Y、DR007、美国10Y分别只修正-5/0/+5分；数据距本批超过10天或缺失即0分。'}
+    component = round(max(0.0, min(25.0, 12.5 + total * (12.5 / 15))), 1)
+    return {'items': items, 'total': total, 'maxAbsEach': 5, 'component': component,
+            'summary': f"债市与流动性{component:.1f}/25分（原始修正{total:+d}：债券{bond_score:+d}/国内{domestic_score:+d}/海外{overseas_score:+d}）",
+            'rule': '中国10Y、DR007与政策利率差、美国10Y各取-5/0/+5，合计映射为0—25分；数据距本批超过10天或缺失即0分。'}
 
 
 def _weekly_reference_snapshot(rows, dynamic_rsi6=None):
-    """周BOLL99、动态周RSI6与周MA20/50/150/200；只生成参考证据，不决定开窗。"""
+    """周RSI6供冰点分项；周BOLL99与周MA20/50/150/200只作技术参考。"""
     bars = _osc_weekly_bars(rows or [])
     if not bars:
         return {'available': False, 'summary': '同指数周线行情缺失，仅作参考'}
@@ -2200,7 +2219,7 @@ def _weekly_reference_snapshot(rows, dynamic_rsi6=None):
     ma_text = ('周MA20>50>150>200' if result['weeklyMaBull'] is True
                else '周MA20/50/150/200未多头' if result['weeklyMaBull'] is False
                else '周MA长样本不足')
-    result['summary'] = f'{rsi_text} · {boll_text} · {ma_text}（仅参考，不决定开窗）'
+    result['summary'] = f'{rsi_text}（仅计冰点分项） · {boll_text} · {ma_text}（BOLL/MA仅参考）'
     return result
 
 
@@ -2213,35 +2232,68 @@ def _build_broad_weekly_reference(data):
         snapshot = _weekly_reference_snapshot(cache.get(code) or [], value.get('dynamicWeeklyRsi6'))
         items.append({'indexCode': code, 'indexName': name, **snapshot})
     return {'items': items,
-            'note': '周BOLL99、动态周RSI6（20区域）和周MA20/50/150/200仅作技术参考；不独立开窗、不加减估值分。'}
+            'note': '周RSI6的20区域仅计四层模型冰点5分，不独立开窗；周BOLL99和周MA20/50/150/200只作技术参考。'}
 
 
 def _broad_index_windows(data):
-    """逐宽基回答开窗/暂不开窗：估值结合债市与流动性为主，周线技术只参考。"""
+    """固定四层试行：估值40 + 债息25 + ETF聪明钱20 + 冰点15。"""
     liquidity = _window_liquidity(data)
     observations = {x.get('indexCode'): x for x in (data.get('broadObservation') or {}).get('items') or []}
     references = {x.get('indexCode'): x for x in (data.get('broadWeeklyReference') or {}).get('items') or []}
+    evidence = _window_market_evidence(data)
+    liquidity_component = round(max(0.0, min(25.0, 12.5 + liquidity['total'] * (12.5 / 15))), 1)
     rows = []
     for code, name in OBSERVATION_INDICES:
         value = observations.get(code) or {}
+        factor = evidence.get(code) or {}
         eligible = bool(value.get('windowEligible') and _window_number(value.get('valuationBaseScore')))
         base = value.get('valuationBaseScore') if eligible else None
-        score = round(max(0.0, min(100.0, base + liquidity['total'])), 1) if eligible else None
-        decision = 'open' if eligible and score >= WINDOW_OPEN_SCORE else 'closed'
         z = value.get('valuationZ5y') if eligible else None
+        valuation_component = round(max(0.0, min(40.0, 20 - 20 * z)), 1) if z is not None else None
+        smart_component = int(factor.get('smartComponent') or 0)
+        ice_component = int(factor.get('iceComponent') or 0)
+        score = (round(valuation_component + liquidity_component + smart_component + ice_component, 1)
+                 if valuation_component is not None else None)
+        legacy_score = round(max(0.0, min(100.0, base + liquidity['total'])), 1) if eligible else None
+        blockers = []
+        if not eligible:
+            blockers.append('估值样本无效')
+        else:
+            if valuation_component < 20:
+                blockers.append('估值未在中枢下沿')
+            if liquidity_component < 12.5:
+                blockers.append('债市与流动性未达中性线')
+            if smart_component < 5:
+                blockers.append('ETF份额未见左侧流入')
+            if ice_component < 5:
+                blockers.append('两融/成交/周RSI未到冰点')
+            if score < WINDOW_OPEN_SCORE:
+                blockers.append(f'四层总分不足{WINDOW_OPEN_SCORE:.0f}')
+        decision = 'open' if eligible and not blockers else 'closed'
         zone = ('下轨极值' if z <= -2 else '中枢下方' if z < 0 else '中枢上方' if z <= 2 else '上轨极值') if z is not None else '样本不足'
-        reason = (f"{value.get('windowReason') or '估值样本不足'}；{liquidity['summary']}；"
-                  f"最终{score:.0f}分，{'开窗' if decision == 'open' else '暂不开窗'}" if eligible
-                  else value.get('windowReason') or '估值数据缺失，暂不开窗')
+        def fmt(value, digits=1, suffix=''):
+            return f'{value:.{digits}f}{suffix}' if _window_number(value) else '—'
+        factor_reason = (
+            f"估值{fmt(valuation_component)}/40 + 债息{liquidity_component:.1f}/25 + "
+            f"聪明钱{smart_component}/20 + 冰点{ice_component}/15 = {fmt(score)}分；"
+            f"ETF份额5日{fmt(factor.get('etf5Pct'), 1, '%')}/20日{fmt(factor.get('etf20Pct'), 1, '%')}；"
+            f"融资20日变化分位{fmt(factor.get('finIcePct'), 0, '%')}、成交冰点分位{fmt(factor.get('turnoverIcePct'), 0, '%')}、"
+            f"周RSI6 {fmt(factor.get('weeklyRsi6'))}")
+        reason = (factor_reason + '；' + ('四层证据齐备，开窗' if decision == 'open' else '暂不开窗：' + '、'.join(blockers))
+                  if eligible else value.get('windowReason') or '估值数据缺失，暂不开窗')
         technical_reference = references.get(code) or {'available': False, 'summary': '同指数周线技术参考缺失'}
-        reason += '；技术仅参考：' + (technical_reference.get('summary') or '缺失')
+        reason += '；技术参考：' + (technical_reference.get('summary') or '缺失')
         rows.append({
             'indexCode': code, 'indexName': name, 'decision': decision,
             'reference': '开窗' if decision == 'open' else '暂不开窗',
-            'openBasis': 'valuation_center' if decision == 'open' else None,
-            'windowType': '估值窗' if decision == 'open' else None,
-            'technicalReference': technical_reference,
+            'openBasis': 'four_pillar' if decision == 'open' else None,
+            'windowType': '四层共振窗' if decision == 'open' else None,
+            'technicalReference': technical_reference, 'blockers': blockers,
             'score': score, 'baseScore': base, 'liquidityAdjustment': liquidity['total'] if eligible else None,
+            'valuationComponent': valuation_component, 'liquidityComponent': liquidity_component,
+            'smartComponent': smart_component, 'iceComponent': ice_component,
+            'legacyScore': legacy_score,
+            'legacyDecision': 'open' if eligible and legacy_score >= 70 else 'closed',
             'z': z, 'zone': zone, 'peZ': value.get('peZ5y'), 'pbZ': value.get('pbZ5y'),
             'peTtm': value.get('peTtm'), 'pb': value.get('pb'),
             'peMean5y': value.get('peMean5y'), 'peLower5y': value.get('peLower5y'), 'peUpper5y': value.get('peUpper5y'),
@@ -2249,28 +2301,41 @@ def _broad_index_windows(data):
             'windowStart': value.get('windowStart'), 'windowYears': value.get('windowYears'),
             'windowObservations': value.get('windowObservations', 0),
             'valuationDate': value.get('valuationDate'), 'reason': reason,
+            'smartMoney': {k: factor.get(k) for k in (
+                'etf5Pct', 'etf20Pct', 'etfDate', 'etfValidCount', 'etfTotalCount',
+                'price20Down', 'leftInflow')},
+            'iceEvidence': {k: factor.get(k) for k in (
+                'finIcePct', 'finChange20Pct', 'finDate', 'finFresh', 'turnoverIcePct',
+                'turnoverRatio', 'turnoverDate', 'weeklyRsi6')},
+            'factorReady': bool(factor.get('factorReady')),
         })
     open_indices = [x['indexName'] for x in rows if x['decision'] == 'open']
-    summary = ('局部开窗：' + '、'.join(f'{x}（估值窗）' for x in open_indices) + '；其余暂不开窗' if open_indices
-               else '全部暂不开窗：六宽基均未达到估值与债市、流动性组合门槛')
+    summary = ('局部开窗：' + '、'.join(f'{x}（四层共振窗）' for x in open_indices) + '；其余暂不开窗' if open_indices
+               else '全部暂不开窗：六宽基未同时满足估值、债息、左侧资金与冰点门槛')
     return {'items': rows, 'openCount': len(open_indices), 'openIndices': open_indices,
             'summary': summary, 'liquidity': liquidity, 'openScore': WINDOW_OPEN_SCORE,
-            'rule': (f'主结论：近{WINDOW_VALUATION_YEARS}年PE/PB各自均值±2σ，综合Z换算主分=50-25×Z；'
-                     f'债市、国内与海外流动性合计±15分，最终≥{WINDOW_OPEN_SCORE:.0f}分开窗。'
-                     '周BOLL99、周RSI6的20区域、周MA20/50/150/200仅作技术参考，不独立开窗、不否决主结论。'
+            'modelVersion': 'four_pillar_v1_trial', 'trial': True,
+            'hkShortSelling': {'includedInScore': False,
+                               'reason': '港股做空只展示，不纳入A股宽基评分；现有历史快照不足以形成可靠历史分位。'},
+            'rule': (f'四层固定试行：近{WINDOW_VALUATION_YEARS}年PE/PB综合Z→估值0—40分（Z≤0才过最低线）；'
+                     '中国10Y、DR007与政策利率差、美国10Y→债息0—25分（至少中性12.5）；'
+                     'ETF份额5日/20日增长及价格20日下跌时5日份额逆势增长→聪明钱0—20分（至少5）；'
+                     '融资20日变化近一年≤20%分位、成交额20/120日比近一年≤20%分位、周RSI6≤20各5分（至少5）。'
+                     f'四项最低证据同时满足且总分≥{WINDOW_OPEN_SCORE:.0f}才开窗；不是单纯降低旧70分门槛。'
+                     '两融按T+1可得性对齐；周BOLL99和周MA20/50/150/200只参考，不独立开窗。'
                      f'中证A500按实际历史至少{WINDOW_VALUATION_A500_MIN_YEARS}年/{WINDOW_VALUATION_A500_MIN_OBS}个有效日，'
-                     f'其他宽基至少{WINDOW_VALUATION_MIN_YEARS}年/{WINDOW_VALUATION_MIN_OBS}个有效日；陈旧或缺失均暂不开窗。')}
+                     f'其他宽基至少{WINDOW_VALUATION_MIN_YEARS}年/{WINDOW_VALUATION_MIN_OBS}个有效日；陈旧或缺失不补假数据。')}
 
 
 def build_long_window(data):
-    """第0步以估值+债市/流动性决定开窗；全部技术信号只作参考。"""
+    """第0步以估值、债息、左侧资金与冰点四层证据决定开窗。"""
     previous_window = dict(data.get('longWindow') or {})
     margin = ((data.get('bondData') or {}).get('marginTrading') or {})
     temp, verdict = margin.get('temp') or '', margin.get('verdict') or ''
     data['broadWeeklyReference'] = _build_broad_weekly_reference(data)
     matrix = _broad_index_windows(data)
     standard_window = 'open' if matrix['openCount'] else 'closed'
-    open_basis = 'valuation_center' if matrix['openCount'] else ''
+    open_basis = 'four_pillar' if matrix['openCount'] else ''
 
     osc = data.get('broadOsc') or {}
     sell_alerts = osc.get('sellAlerts') or []
@@ -2296,7 +2361,7 @@ def build_long_window(data):
                'reason': ('当周动态RSI6进入20以下区域，仅作技术参考，不独立开窗'
                           if technical_extreme_active else raw_extreme['reason'])}
     oversold_watch = {**observation, 'effectiveActive': False,
-                      'blockedBy': ['技术信号仅参考，主窗由估值+债市/流动性决定'] if technical_extreme_active else []}
+                      'blockedBy': ['周RSI6只计四层模型冰点5分，不独立打开临时窗'] if technical_extreme_active else []}
     if technical_extreme_active or raw_extreme['pendingConfirmation'] or raw_extreme['expired']:
         osc_note = (osc_note + '；' if osc_note else '') + '⚡' + extreme['reason']
 
@@ -2317,8 +2382,8 @@ def build_long_window(data):
         'startedDate': None, 'remainingDays': 0,
         'extremeRebound': extreme, 'oversoldValuationWatch': oversold_watch,
         'reason': '；'.join(reason_parts),
-        'note': (matrix['rule'] + ' 周RSI6的20区域也不再强制打开临时窗，只保留触发证据供参考。'
-                 '周BOLL99和周MA20/50/150/200同样不独立开窗。所有信号仅供研究，非投资建议。'),
+        'note': (matrix['rule'] + ' 周RSI6只作为冰点三项证据之一，不强制打开临时窗；'
+                 '周BOLL99和周MA20/50/150/200不独立开窗。所有信号仅供研究，非投资建议。'),
     }
     apply_futures_spot_water(data)
     print(f"  longWindow: {standard_window}（standard={standard_window}；{matrix['summary']}；"
@@ -5460,18 +5525,30 @@ def fetch_margin_summary(pro, trade_date, data):
     """全市场两融余额自动日更（Tushare margin，沪深北三所合计）。
 
     T+1 口径：交易日当晚披露前一交易日数据，updateTime 如实标注数据日期。
-    daily 滚动保留最近 40 个交易日；totalBalance/finBalance/secBalance/trend/comment 自动重算。
+    daily 滚动保留最近 40 个交易日；windowDaily 保留约400个自然日供第0步一年分位计算。
     异常守卫（2026-09-28）：单日总余额 |Δ|>15% 判数据源异常，丢弃该点沿用最后正常值，
     块内标 suspect:true + suspectNote；连续异常保持哨兵直到恢复。MARGIN_TRUTH_OVERRIDE
     内核实值优先于接口原始值（修正记录于 corrections）。
     """
     try:
-        start = (datetime.strptime(trade_date, '%Y%m%d') - timedelta(days=120)).strftime('%Y%m%d')
+        start = (datetime.strptime(trade_date, '%Y%m%d') - timedelta(days=400)).strftime('%Y%m%d')
         time.sleep(API_DELAY)
         df = pro.margin(start_date=start, end_date=trade_date)
         if df is None or not len(df):
             raise ValueError('margin empty')
         agg = df.groupby('trade_date')[['rzye', 'rqye', 'rzrqye']].sum().sort_index()
+        window_daily = []
+        for td, row in agg.iterrows():
+            total = round(float(row['rzrqye']) / 1e8)
+            fin = round(float(row['rzye']) / 1e8, 2)
+            override = MARGIN_TRUTH_OVERRIDE.get(str(td))
+            if override:
+                total, fin = override['total'], override['fin']
+            if window_daily and window_daily[-1]['total'] > 0:
+                previous = window_daily[-1]
+                if abs(total - previous['total']) / previous['total'] > MARGIN_GUARD_MAX_CHG:
+                    total, fin = previous['total'], previous['fin']
+            window_daily.append({'date': str(td), 'total': total, 'fin': fin})
         days = list(agg.index[-40:])
         if len(days) < 2:
             raise ValueError('margin history too short')
@@ -5616,6 +5693,7 @@ def fetch_margin_summary(pro, trade_date, data):
             'temp': temp,
             'verdict': verdict,
             'daily': daily,
+            'windowDaily': window_daily,
             'comment': c,
             'suspect': suspect,
             'suspectNote': suspect_note,
@@ -12535,9 +12613,10 @@ def fetch_nt_upgrade(pro, trade_date, data):
     except Exception as e:
         print(f"  Warning: fund_daily batch failed: {e}")
 
-    # ── 雷达池历史维护（首次回补 400 天，之后每日 1 行）──
+    # ── 雷达池 + 第0步ETF历史维护；雷达展示与80%覆盖门槛仍只用原雷达池 ──
     backfill_start = (datetime.strptime(eff, '%Y%m%d') - timedelta(days=600)).strftime('%Y%m%d')
-    for tc in ETF_RADAR_WATCH:
+    window_etfs = [etf for codes in WINDOW_ETF_MAP.values() for etf in codes]
+    for tc in dict.fromkeys([*ETF_RADAR_WATCH, *window_etfs]):
         try:
             hist = cache['watch'].setdefault(tc, {})
             if eff in hist:
@@ -13002,14 +13081,24 @@ def _build_nt_comment_core(data):
     ranked = sorted(records, key=lambda r: (-r['score'], r['name']))
     eligible = [r for r in ranked if not r['blockers'] and r['score'] > 0]
     blocked = [r for r in ranked if r['blockers']]
+    matrix = lw.get('indexWindows') or {}
+    matrix_items = matrix.get('items') or []
+    open_names = [r.get('indexName') for r in matrix_items if r.get('decision') == 'open']
+    closed_names = [r.get('indexName') for r in matrix_items if r.get('decision') == 'closed']
     if window == 'closed':
         priority_text, avoid_text = '暂不做', '全部宽基（关窗）'
+    elif matrix.get('modelVersion') == 'four_pillar_v1_trial':
+        # 第0步已逐指数决策，短评不得再由另一套技术排序推翻开窗名单。
+        priority_text = '、'.join(open_names[:2]) or '暂不做'
+        avoid_text = '、'.join(closed_names[:2]) or '无特别回避'
     else:
         priority_text = '、'.join(r['name'] for r in eligible[:2]) or '暂不做'
         avoid_text = '、'.join(r['name'] for r in blocked[:2]) or '无特别回避'
     conclusion = f'结论：{action}｜参考仓位：{position}｜优先：{priority_text}｜回避/暂不做：{avoid_text}'
 
-    if window == 'closed':
+    if matrix.get('modelVersion') == 'four_pillar_v1_trial':
+        window_reason = matrix.get('summary') or f'第0步{window}（水温{temp}）'
+    elif window == 'closed':
         window_reason = f'第0步关窗（水温{temp}），大级别约束优先于ETF资金信号'
     elif window == 'half':
         window_reason = f'第0步半窗且水温{temp}，仓位按固定规则降为低'

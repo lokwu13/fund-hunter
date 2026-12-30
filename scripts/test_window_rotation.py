@@ -78,8 +78,23 @@ class LongWindowRegressionTests(unittest.TestCase):
             'summary': f'周RSI6 {rsi6} · 周BOLL99距下轨{dist_lower:+.1f}% · 仅参考，不决定开窗',
         })
 
-    def build(self, data, extreme=quiet_extreme):
+    @staticmethod
+    def market_evidence(_data):
+        return {code: {
+            'smartComponent': 20, 'iceComponent': 5, 'etf5Pct': 2.0, 'etf20Pct': 4.0,
+            'etfDate': '20261229', 'etfValidCount': len(ud.WINDOW_ETF_MAP[code]),
+            'etfTotalCount': len(ud.WINDOW_ETF_MAP[code]), 'price20Down': True, 'leftInflow': True,
+            'finIcePct': 10.0, 'finChange20Pct': -2.0, 'finDate': '20261228', 'finFresh': True,
+            'turnoverIcePct': 50.0, 'turnoverRatio': 1.0, 'turnoverDate': '20261229',
+            'weeklyRsi6': 25.0, 'factorReady': True,
+        } for code, _name in ud.OBSERVATION_INDICES}
+
+    def build(self, data, extreme=quiet_extreme, evidence_overrides=None):
+        evidence = self.market_evidence(data)
+        for code, values in (evidence_overrides or {}).items():
+            evidence[code].update(values)
         with patch.object(ud, '_load_json_cache', return_value={}), \
+                patch.object(ud, '_window_market_evidence', return_value=evidence), \
                 patch.object(ud, '_build_broad_weekly_reference',
                              side_effect=lambda d: d.get('broadWeeklyReference') or {'items': []}), \
                 patch.object(ud, '_extreme_rebound_decision', side_effect=extreme), \
@@ -87,7 +102,7 @@ class LongWindowRegressionTests(unittest.TestCase):
             ud.build_long_window(data)
         return data['longWindow']
 
-    def test_oversold_reference_does_not_open_or_change_main_score(self):
+    def test_oversold_reference_does_not_open_or_change_legacy_score(self):
         data = self.make_data({'000300.SH': {'base': 46.0, 'z': 0.17}},
                               bond_change=12, dr007=1.50, us_change=12)
         self.add_reference(data, '000300.SH', '沪深300')
@@ -96,21 +111,23 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertEqual(row['decision'], 'closed')
         self.assertIsNone(row['openBasis'])
         self.assertIsNone(row['windowType'])
-        self.assertEqual(row['score'], 31.0)
+        self.assertEqual(row['score'], 41.6)
+        self.assertEqual(row['legacyScore'], 31.0)
         self.assertTrue(row['technicalReference']['rsi6Oversold'])
         self.assertIn('仅参考', row['technicalReference']['summary'])
         self.assertEqual(result['indexWindows']['openCount'], 0)
         self.assertIsNone(result['standardOpenBasis'])
 
-    def test_technical_reference_does_not_close_valuation_window(self):
+    def test_four_pillar_window_opens_without_technical_veto(self):
         data = self.make_data({'000300.SH': {'base': 80.0, 'z': -1.2}})
         self.add_reference(data, '000300.SH', '沪深300')
         result = self.build(data)
         row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
         self.assertEqual(row['decision'], 'open')
-        self.assertEqual(row['openBasis'], 'valuation_center')
-        self.assertEqual(row['windowType'], '估值窗')
-        self.assertEqual(result['standardOpenBasis'], 'valuation_center')
+        self.assertEqual(row['openBasis'], 'four_pillar')
+        self.assertEqual(row['windowType'], '四层共振窗')
+        self.assertEqual(row['score'], 77.5)
+        self.assertEqual(result['standardOpenBasis'], 'four_pillar')
 
     def test_technical_reference_does_not_fabricate_missing_valuation_score(self):
         data = self.make_data({'000300.SH': {'eligible': False, 'years': 2.3}})
@@ -145,14 +162,16 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertGreater(result['ma50'], result['ma150'])
         self.assertGreater(result['ma150'], result['ma200'])
         self.assertTrue(result['weeklyMaBull'])
-        self.assertIn('仅参考，不决定开窗', result['summary'])
+        self.assertIn('仅计冰点分项', result['summary'])
+        self.assertIn('BOLL/MA仅参考', result['summary'])
 
-    def test_neutral_center_means_all_indices_temporarily_closed(self):
+    def test_neutral_center_scores_57_5_and_stays_closed(self):
         result = self.build(self.make_data())
         self.assertEqual(result['window'], 'closed')
         self.assertEqual(result['standardWindow'], 'closed')
         self.assertEqual(result['indexWindows']['openCount'], 0)
         self.assertTrue(all(x['decision'] == 'closed' for x in result['indexWindows']['items']))
+        self.assertTrue(all(x['score'] == 57.5 for x in result['indexWindows']['items']))
         self.assertNotIn('pricePosition', result)
         self.assertNotIn('valuationGate', result)
 
@@ -160,7 +179,7 @@ class LongWindowRegressionTests(unittest.TestCase):
         data = self.make_data({'399673.SZ': {'base': 88.9, 'z': -1.556}})
         result = self.build(data)
         self.assertEqual(result['window'], 'open')
-        self.assertEqual(result['standardOpenBasis'], 'valuation_center')
+        self.assertEqual(result['standardOpenBasis'], 'four_pillar')
         self.assertEqual(result['indexWindows']['openIndices'], ['创业板50'])
         self.assertIn('局部开窗：创业板50', result['indexWindows']['summary'])
         decisions = {x['indexName']: x['decision'] for x in result['indexWindows']['items']}
@@ -174,17 +193,40 @@ class LongWindowRegressionTests(unittest.TestCase):
         liquidity = result['indexWindows']['liquidity']
         self.assertEqual([x['score'] for x in liquidity['items']], [5, 5, 5])
         row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
-        self.assertEqual(row['score'], 80.0)
+        self.assertEqual(row['score'], 82.0)
         self.assertEqual(row['decision'], 'open')
 
-    def test_adverse_liquidity_only_deducts_fifteen_not_more(self):
+    def test_adverse_liquidity_blocks_even_when_total_is_65(self):
         data = self.make_data({'000300.SH': {'base': 75.0, 'z': -1.0}},
                               bond_change=12, dr007=1.50, us_change=12)
         result = self.build(data)
         self.assertEqual(result['indexWindows']['liquidity']['total'], -15)
         row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
-        self.assertEqual(row['score'], 60.0)
+        self.assertEqual(row['score'], 65.0)
         self.assertEqual(row['decision'], 'closed')
+        self.assertIn('债市与流动性未达中性线', row['blockers'])
+
+    def test_smart_money_and_ice_have_independent_minimum_gates(self):
+        data = self.make_data({'000300.SH': {'base': 75.0, 'z': -1.0}})
+        no_smart = self.build(data, evidence_overrides={'000300.SH': {'smartComponent': 0, 'iceComponent': 15}})
+        row = next(x for x in no_smart['indexWindows']['items'] if x['indexCode'] == '000300.SH')
+        self.assertGreaterEqual(row['score'], 60)
+        self.assertEqual(row['decision'], 'closed')
+        self.assertIn('ETF份额未见左侧流入', row['blockers'])
+        data = self.make_data({'000300.SH': {'base': 75.0, 'z': -1.0}})
+        no_ice = self.build(data, evidence_overrides={'000300.SH': {'iceComponent': 0}})
+        row = next(x for x in no_ice['indexWindows']['items'] if x['indexCode'] == '000300.SH')
+        self.assertGreaterEqual(row['score'], 60)
+        self.assertEqual(row['decision'], 'closed')
+        self.assertIn('两融/成交/周RSI未到冰点', row['blockers'])
+
+    def test_above_center_valuation_is_blocked_even_with_high_total(self):
+        data = self.make_data({'000300.SH': {'base': 47.5, 'z': 0.1}})
+        result = self.build(data, evidence_overrides={'000300.SH': {'iceComponent': 15}})
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
+        self.assertGreaterEqual(row['score'], 60)
+        self.assertEqual(row['decision'], 'closed')
+        self.assertIn('估值未在中枢下沿', row['blockers'])
 
     def test_other_index_short_history_is_explicitly_closed_without_fake_score(self):
         data = self.make_data({'000300.SH': {'base': 95.0, 'z': -1.8, 'eligible': False, 'years': 2.3}})
@@ -199,7 +241,7 @@ class LongWindowRegressionTests(unittest.TestCase):
         result = self.build(data)
         row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000510.SH')
         self.assertEqual(row['decision'], 'open')
-        self.assertEqual(row['score'], 95.0)
+        self.assertEqual(row['score'], 77.5)
         self.assertEqual(row['windowYears'], 2.3)
         self.assertEqual(result['indexWindows']['openIndices'], ['中证A500'])
 

@@ -302,12 +302,15 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                     {r.decision === 'open' && r.windowType && (
                                       <Badge className="text-[9px] h-4 border-0 bg-emerald-100 text-emerald-700">{r.windowType}</Badge>
                                     )}
-                                    {r.z != null ? (
+                                    {r.score != null ? (
                                       <span className="text-[10px] text-slate-600">
-                                        近{r.windowYears}年估值主分{r.baseScore?.toFixed(0) ?? '—'} · 最终{r.score?.toFixed(0) ?? '—'}分 · Z {r.z >= 0 ? '+' : ''}{(r.z + Math.sign(r.z) * 1e-9).toFixed(2)}σ
+                                        四层 {r.score.toFixed(0)}/{data.longWindow?.indexWindows?.openScore ?? 60}分 · 估值{r.valuationComponent?.toFixed(0) ?? '—'}/40 · 债息{r.liquidityComponent?.toFixed(0) ?? '—'}/25 · 资金{r.smartComponent ?? 0}/20 · 冰点{r.iceComponent ?? 0}/15
                                       </span>
                                     ) : (
                                       <span className="text-[10px] text-slate-500">可得历史{r.windowYears}年 · 估值样本不足</span>
+                                    )}
+                                    {r.decision === 'closed' && !!r.blockers?.length && (
+                                      <span className="block w-full text-[10px] font-medium text-amber-700">未过：{r.blockers.join('、')}</span>
                                     )}
                                     {r.technicalReference?.available && (
                                       <span className="block w-full text-[10px] text-sky-700">
