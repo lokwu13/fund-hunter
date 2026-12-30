@@ -1325,7 +1325,11 @@ export interface FundData {
       historyStart?: string | null; sufficientHistory?: boolean; fresh?: boolean; ageDays?: number;
       peTtm: number | null; pb: number | null; pePct10y: number | null; pbPct10y: number | null;
       valuationLow: boolean; reason?: string; dataError?: string | null;
-      windowValuationValid?: boolean; windowValuationAcceptable?: boolean;
+      windowStart?: string | null; windowObservations?: number; windowYears?: number;
+      windowFullHistory?: boolean; windowEligible?: boolean; windowReason?: string;
+      peMean5y?: number | null; peSd5y?: number | null; peLower5y?: number | null; peUpper5y?: number | null; peZ5y?: number | null;
+      pbMean5y?: number | null; pbSd5y?: number | null; pbLower5y?: number | null; pbUpper5y?: number | null; pbZ5y?: number | null;
+      valuationZ5y?: number | null; valuationBaseScore?: number | null;
     }>;
   };
   broadTrend?: {
@@ -1364,16 +1368,24 @@ export interface FundData {
     futuresTemperature?: '偏多' | '中性' | '偏空';
     broadStates?: Record<string, string>;
     nearPivot?: boolean; allHigh?: boolean;
-    pricePosition?: {
-      support: boolean; lowCount: number; lowIndices: string[]; summary: string; rule: string;
-      items: Array<{ indexCode: string; indexName: string; tier?: string; pricePct1y?: number | null;
-        distHigh250?: number | null; positionLow: boolean }>;
+    indexWindows?: {
+      openCount: number; openIndices: string[]; summary: string; rule: string; openScore: number;
+      liquidity: {
+        total: number; maxAbsEach: number; summary: string; rule: string;
+        items: Array<{ key: string; label: string; score: number; fresh: boolean; reason: string }>;
+      };
+      items: Array<{
+        indexCode: string; indexName: string; decision: 'open' | 'closed'; reference: string;
+        score: number | null; baseScore: number | null; liquidityAdjustment: number | null;
+        z: number | null; zone: string; peZ: number | null; pbZ: number | null;
+        peTtm: number | null; pb: number | null;
+        peMean5y: number | null; peLower5y: number | null; peUpper5y: number | null;
+        pbMean5y: number | null; pbLower5y: number | null; pbUpper5y: number | null;
+        windowStart: string | null; windowYears: number; windowObservations: number;
+        valuationDate: string | null; reason: string;
+      }>;
     };
-    valuationGate?: {
-      support: boolean; acceptableCount: number; acceptableIndices: string[];
-      summary: string; rule: string; effect: string;
-    };
-    standardOpenBasis?: 'low_position_valuation' | 'warm_pattern' | 'boll_reversal' | null;
+    standardOpenBasis?: 'valuation_center' | null;
     bondY10_1m?: number | null; bondNote?: string;
     startedDate?: string | null; remainingDays?: number;
     extremeEvidence?: Array<any>; triggerIndices?: string[];

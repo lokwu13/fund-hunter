@@ -686,9 +686,48 @@ def fetch_bond_yields(trade_date, data):
 
         print(f"  daily 末行 {latest['date']}: 2Y {latest['y2']}, 5Y {latest['y5']}, "
               f"10Y {latest['y10']}, 30Y {latest['y30']} (新增 {added} 行)")
+        fetch_us_treasury_liquidity(trade_date, data)
         return True
     except Exception as e:
         print(f"  Warning: fetch_bond_yields failed: {e}")
+        return False
+
+
+def fetch_us_treasury_liquidity(trade_date, data):
+    """美国财政部官方日频收益率；失败保留旧值，陈旧时在开窗模型中自动计0分。"""
+    td = str(trade_date).replace('-', '')
+    year = td[:4]
+    url = (f'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/'
+           f'daily-treasury-rates.csv/{year}/all?type=daily_treasury_yield_curve&'
+           f'field_tdr_date_value={year}&page&_format=csv')
+    try:
+        response = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=25)
+        response.raise_for_status()
+        us = data.setdefault('bondData', {}).setdefault('us', {})
+        history = {str(r.get('date')): dict(r) for r in us.get('history') or [] if r.get('date')}
+        for row in csv.DictReader(io.StringIO(response.text)):
+            try:
+                date = datetime.strptime(row.get('Date') or '', '%m/%d/%Y').strftime('%Y-%m-%d')
+                if date.replace('-', '') > td:
+                    continue
+                values = {key: float(row.get(column) or '') for key, column in
+                          [('y2', '2 Yr'), ('y5', '5 Yr'), ('y10', '10 Yr'), ('y30', '30 Yr')]}
+                history[date] = {'date': date, **values}
+            except (TypeError, ValueError):
+                continue
+        rows = [history[d] for d in sorted(history) if d.replace('-', '') <= td][-400:]
+        if not rows:
+            raise ValueError('US Treasury csv empty')
+        latest = rows[-1]
+        us['history'] = rows
+        us['latest'] = {**latest, 'spread': round(latest['y30'] - latest['y2'], 3)}
+        us['source'] = 'U.S. Treasury Daily Treasury Par Yield Curve Rates'
+        us['sourceUrl'] = url
+        us['updated'] = td
+        print(f"  US Treasury 10Y {latest['y10']:.2f}% ({latest['date']})")
+        return True
+    except Exception as exc:
+        print(f"  Warning: US Treasury liquidity failed (keep old): {str(exc)[:120]}")
         return False
 
 
@@ -1862,8 +1901,63 @@ def _broad_weekly_rsi(trade_date, idx_cache=None):
             for code, name in OBSERVATION_INDICES]
 
 
+WINDOW_VALUATION_YEARS = 5
+WINDOW_VALUATION_MIN_YEARS = 4
+WINDOW_VALUATION_MIN_OBS = 500
+WINDOW_OPEN_SCORE = 70.0
+
+
+def _broad_valuation_center(rows, fresh=False):
+    """近五年PE/PB各自均值±2σ；不足四年或数据陈旧时不给开窗资格。"""
+    empty = {
+        'windowStart': None, 'windowObservations': 0, 'windowYears': 0.0,
+        'windowFullHistory': False, 'windowEligible': False,
+        'peMean5y': None, 'peSd5y': None, 'peLower5y': None, 'peUpper5y': None, 'peZ5y': None,
+        'pbMean5y': None, 'pbSd5y': None, 'pbLower5y': None, 'pbUpper5y': None, 'pbZ5y': None,
+        'valuationZ5y': None, 'valuationBaseScore': None,
+        'windowReason': '估值历史缺失，暂不开窗',
+    }
+    if not rows:
+        return empty
+    latest = rows[-1]
+    cutoff = (pd.Timestamp(latest[0]) - pd.DateOffset(years=WINDOW_VALUATION_YEARS)).strftime('%Y%m%d')
+    history = [r for r in rows if cutoff <= r[0] <= latest[0]]
+    if len(history) < 2:
+        return empty
+    years = (datetime.strptime(latest[0], '%Y%m%d') - datetime.strptime(history[0][0], '%Y%m%d')).days / 365.2425
+    pe_values, pb_values = [r[1] for r in history], [r[2] for r in history]
+    pe_mean, pb_mean = statistics.mean(pe_values), statistics.mean(pb_values)
+    pe_sd, pb_sd = statistics.pstdev(pe_values), statistics.pstdev(pb_values)
+    pe_z = (latest[1] - pe_mean) / pe_sd if pe_sd > 0 else None
+    pb_z = (latest[2] - pb_mean) / pb_sd if pb_sd > 0 else None
+    full_history = years >= WINDOW_VALUATION_MIN_YEARS and len(history) >= WINDOW_VALUATION_MIN_OBS
+    eligible = bool(fresh and full_history and pe_z is not None and pb_z is not None)
+    z = (pe_z + pb_z) / 2 if eligible else None
+    base_score = round(max(0.0, min(100.0, 50.0 - 25.0 * z)), 1) if z is not None else None
+    if not fresh:
+        reason = '估值数据陈旧，暂不开窗'
+    elif not full_history:
+        reason = f'可得历史仅{years:.1f}年，不足{WINDOW_VALUATION_MIN_YEARS}年，暂不开窗'
+    elif not eligible:
+        reason = 'PE/PB波动样本无效，暂不开窗'
+    else:
+        reason = f'近{years:.1f}年PE/PB综合偏离{z:+.2f}σ，估值主分{base_score:.0f}'
+    return {
+        'windowStart': history[0][0], 'windowObservations': len(history), 'windowYears': round(years, 1),
+        'windowFullHistory': full_history, 'windowEligible': eligible,
+        'peMean5y': round(pe_mean, 4), 'peSd5y': round(pe_sd, 4),
+        'peLower5y': round(pe_mean - 2 * pe_sd, 4), 'peUpper5y': round(pe_mean + 2 * pe_sd, 4),
+        'peZ5y': round(pe_z, 3) if pe_z is not None else None,
+        'pbMean5y': round(pb_mean, 4), 'pbSd5y': round(pb_sd, 4),
+        'pbLower5y': round(pb_mean - 2 * pb_sd, 4), 'pbUpper5y': round(pb_mean + 2 * pb_sd, 4),
+        'pbZ5y': round(pb_z, 3) if pb_z is not None else None,
+        'valuationZ5y': round(z, 3) if z is not None else None,
+        'valuationBaseScore': base_score, 'windowReason': reason,
+    }
+
+
 def _broad_valuation_gate(pro, trade_date):
-    """Tushare index_dailybasic 五宽基PE_TTM/PB十年日频分位；缺数/陈旧/不足均锁门。"""
+    """Tushare日频PE/PB：保留十年原始字段，第0步另算近五年中枢与2σ极值。"""
     td = str(trade_date).replace('-', '')
     cache = _load_json_cache(BROAD_VALUATION_PATH, {})
     cached_rows = cache.get('rows') or {}
@@ -1908,7 +2002,8 @@ def _broad_valuation_gate(pro, trade_date):
                 'sufficientHistory': False, 'fresh': False, 'valuationLow': False,
                 'dataError': error}
         if not rows:
-            items.append({**base, 'reason': '估值数据缺失，观察窗锁门' + (f'：{error}' if error else '')})
+            items.append({**base, **_broad_valuation_center([], False),
+                          'reason': '估值数据缺失，观察窗锁门' + (f'：{error}' if error else '')})
             continue
         latest = rows[-1]
         cutoff = (pd.Timestamp(latest[0]) - pd.DateOffset(years=10)).strftime('%Y%m%d')
@@ -1930,14 +2025,16 @@ def _broad_valuation_gate(pro, trade_date):
             reason = f'PE_TTM/PB自身历史（最长10年）分位={pe_pct:.1f}%/{pb_pct:.1f}%' + ('，均≤20%' if low else '，未同时≤20%')
         if error:
             reason += f'；本次更新失败，使用缓存：{error[:100]}'
+        center = _broad_valuation_center(rows, fresh)
         items.append({**base, 'peTtm': round(pe, 4), 'pb': round(pb, 4),
                       'pePct10y': round(pe_pct, 1), 'pbPct10y': round(pb_pct, 1),
                       'valuationDate': latest[0], 'observations': observations,
                       'historyStart': history[0][0], 'sufficientHistory': sufficient,
-                      'fresh': fresh, 'ageDays': age_days, 'valuationLow': low, 'reason': reason})
+                      'fresh': fresh, 'ageDays': age_days, 'valuationLow': low,
+                      **center, 'reason': reason})
     _save_json_cache(BROAD_VALUATION_PATH, {
         'source': 'Tushare index_dailybasic', 'updated': td,
-        'method': '各宽基最新有效日自身可得历史（最长10年）；PE_TTM/PB日频≤当前值占比；当前日计入；至少500个共同有效日',
+        'method': '原始缓存保留最长10年日频PE_TTM/PB；第0步按最新有效日前5年均值±2σ计算，至少4年且500个有效日',
         'rows': output_rows})
     return items
 
@@ -1979,112 +2076,131 @@ def build_broad_observation(pro, trade_date, data):
     print('  broadObservation: ' + data['broadObservation']['reason'])
 
 
-WINDOW_VALUATION_SUPPORT_MIN = 2
-WINDOW_POSITION_LOW_MIN = 2
-WINDOW_ABSOLUTE_PE_MAX = 15.0
-WINDOW_ABSOLUTE_PB_MAX = 1.5
-
-
 def _window_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _broad_window_valuation(items):
-    """只看当前绝对估值，不用十年分位、历史高低或评分。"""
-    output = []
-    for item in items or []:
-        pe_ttm, pb = item.get('peTtm'), item.get('pb')
-        valid = bool(item.get('fresh') and _window_number(pe_ttm) and pe_ttm > 0
-                     and _window_number(pb) and pb > 0)
-        acceptable = bool(valid and pe_ttm <= WINDOW_ABSOLUTE_PE_MAX and pb <= WINDOW_ABSOLUTE_PB_MAX)
-        output.append({**item, 'windowValuationValid': valid, 'windowValuationAcceptable': acceptable})
-    accepted = [x for x in output if x['windowValuationAcceptable']]
-    support = len(accepted) >= WINDOW_VALUATION_SUPPORT_MIN
-    names = '、'.join(x['indexName'] for x in accepted) or '无'
-    return {
-        'items': output, 'support': support,
-        'acceptableCount': len(accepted), 'acceptableIndices': [x['indexName'] for x in accepted],
-        'summary': f"当前绝对估值可接受{len(accepted)}只（{names}），至少2只即满足={'是' if support else '否'}",
-        'rule': (f'只看新鲜且为正的当前值：PE_TTM≤{WINDOW_ABSOLUTE_PE_MAX:.0f}且PB≤'
-                 f'{WINDOW_ABSOLUTE_PB_MAX:.1f}为估值可接受；至少{WINDOW_VALUATION_SUPPORT_MIN}只宽基满足。'
-                 '不再使用十年历史分位、历史高低估或0～2权重。'),
-    }
+def _window_float(value):
+    try:
+        number = float(value)
+        return number if pd.notna(number) else None
+    except (TypeError, ValueError):
+        return None
 
 
-def _broad_price_position(data):
-    """三大宽基至少两只处于当前或近一年低位，直接形成位置支撑。"""
-    trend = data.get('broadTrend') or {}
-    rows = {x.get('indexCode'): x for x in trend.get('items') or []}
-    output = []
-    for code in BROAD_TOP3:
-        row = rows.get(code) or {}
-        pct1y = row.get('pricePct1y')
-        dist250 = row.get('distHigh250')
-        low = row.get('positionLow')
-        if low is None:
-            low = bool(row.get('tier') == '低位'
-                       or (_window_number(pct1y) and pct1y <= 30)
-                       or (_window_number(dist250) and dist250 <= -20))
-        output.append({'indexCode': code, 'indexName': row.get('indexName') or code,
-                       'tier': row.get('tier'), 'pricePct1y': pct1y, 'distHigh250': dist250,
-                       'positionLow': bool(low)})
-    low_items = [x for x in output if x['positionLow']]
-    support = len(low_items) >= WINDOW_POSITION_LOW_MIN
-    names = '、'.join(x['indexName'] for x in low_items) or '无'
-    return {
-        'items': output, 'support': support,
-        'lowCount': len(low_items), 'lowIndices': [x['indexName'] for x in low_items],
-        'summary': f"当前/近一年低位{len(low_items)}只（{names}），至少2只即满足={'是' if support else '否'}",
-        'rule': ('上证50、沪深300、中证500至少2只满足任一：现有60日低位、250日（或可得最长）'
-                 '价格分位≤30%、距250日高点回撤≥20%。只判断位置，不回测十年估值。'),
-    }
+def _window_date(value):
+    text = str(value or '')[:10]
+    for fmt in ('%Y-%m-%d', '%Y%m%d'):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def _window_fresh(value, reference):
+    date, ref = _window_date(value), _window_date(reference)
+    if not date or not ref:
+        return False
+    age = (ref - date).days
+    return 0 <= age <= OBSERVATION_VALUATION_MAX_AGE_DAYS
+
+
+def _window_liquidity(data):
+    """债券、国内资金价格、海外利率各±5分；陈旧或缺失一律0分。"""
+    bond = data.get('bondData') or {}
+    reference = ((data.get('broadObservation') or {}).get('tradeDate')
+                 or (data.get('funnel') or {}).get('trade_date'))
+    stats = bond.get('stats') or {}
+    latest = stats.get('latest') or {}
+    y10 = _window_float(((stats.get('1m_change') or {})).get('y10'))
+    bond_fresh = _window_fresh(latest.get('date'), reference) and y10 is not None
+    bond_score = (5 if y10 <= -10 else -5 if y10 >= 10 else 0) if bond_fresh else 0
+    bond_reason = (f"中国10Y近1月{y10:+.1f}bp，修正{bond_score:+d}分" if bond_fresh
+                   else '中国10Y缺失或陈旧，修正0分')
+
+    tools = bond.get('liquidityTools') or {}
+    dr007, policy = _window_float(tools.get('dr007')), _window_float(tools.get('policyRate'))
+    domestic_fresh = (_window_fresh(tools.get('updateTime'), reference)
+                      and dr007 is not None and policy is not None)
+    spread = dr007 - policy if domestic_fresh else None
+    domestic_score = (5 if spread <= -0.05 else -5 if spread >= 0.05 else 0) if domestic_fresh else 0
+    domestic_reason = (f"DR007-政策利率{spread:+.2f}pct，修正{domestic_score:+d}分" if domestic_fresh
+                       else 'DR007缺失或陈旧，修正0分')
+
+    us = bond.get('us') or {}
+    us_latest = us.get('latest') or {}
+    us_history = sorted(us.get('history') or [], key=lambda r: r.get('date') or '')
+    us_y10 = _window_float(us_latest.get('y10'))
+    us_date = _window_date(us_latest.get('date'))
+    previous = _nearest_row(us_history, _sub_months(us_date, 1)) if us_date and us_history else None
+    previous_y10 = _window_float((previous or {}).get('y10'))
+    us_fresh = (_window_fresh(us_latest.get('date'), reference)
+                and us_y10 is not None and previous_y10 is not None)
+    us_change = (us_y10 - previous_y10) * 100 if us_fresh else None
+    overseas_score = (5 if us_change <= -10 else -5 if us_change >= 10 else 0) if us_fresh else 0
+    overseas_reason = (f"美国10Y近1月{us_change:+.1f}bp，修正{overseas_score:+d}分" if us_fresh
+                       else '美国10Y缺失或陈旧，修正0分')
+    items = [
+        {'key': 'bond', 'label': '债券', 'score': bond_score, 'fresh': bond_fresh, 'reason': bond_reason},
+        {'key': 'domestic', 'label': '国内流动性', 'score': domestic_score, 'fresh': domestic_fresh,
+         'reason': domestic_reason, 'spread': round(spread, 4) if spread is not None else None},
+        {'key': 'overseas', 'label': '海外流动性', 'score': overseas_score, 'fresh': us_fresh,
+         'reason': overseas_reason, 'change1mBp': round(us_change, 1) if us_change is not None else None},
+    ]
+    total = sum(x['score'] for x in items)
+    return {'items': items, 'total': total, 'maxAbsEach': 5,
+            'summary': f"流动性辅助修正{total:+d}分（债券{bond_score:+d}/国内{domestic_score:+d}/海外{overseas_score:+d}）",
+            'rule': '中国10Y、DR007、美国10Y分别只修正-5/0/+5分；数据距本批超过10天或缺失即0分。'}
+
+
+def _broad_index_windows(data):
+    """每个宽基独立回答开窗/暂不开窗：五年估值中枢为主，流动性为辅。"""
+    liquidity = _window_liquidity(data)
+    observations = {x.get('indexCode'): x for x in (data.get('broadObservation') or {}).get('items') or []}
+    rows = []
+    for code, name in OBSERVATION_INDICES:
+        value = observations.get(code) or {}
+        eligible = bool(value.get('windowEligible') and _window_number(value.get('valuationBaseScore')))
+        base = value.get('valuationBaseScore') if eligible else None
+        score = round(max(0.0, min(100.0, base + liquidity['total'])), 1) if eligible else None
+        decision = 'open' if eligible and score >= WINDOW_OPEN_SCORE else 'closed'
+        z = value.get('valuationZ5y') if eligible else None
+        zone = ('下轨极值' if z <= -2 else '中枢下方' if z < 0 else '中枢上方' if z <= 2 else '上轨极值') if z is not None else '样本不足'
+        reason = (f"{value.get('windowReason') or '估值样本不足'}；{liquidity['summary']}；"
+                  f"最终{score:.0f}分，{'开窗' if decision == 'open' else '暂不开窗'}" if eligible
+                  else value.get('windowReason') or '估值数据缺失，暂不开窗')
+        rows.append({
+            'indexCode': code, 'indexName': name, 'decision': decision,
+            'reference': '开窗' if decision == 'open' else '暂不开窗',
+            'score': score, 'baseScore': base, 'liquidityAdjustment': liquidity['total'] if eligible else None,
+            'z': z, 'zone': zone, 'peZ': value.get('peZ5y'), 'pbZ': value.get('pbZ5y'),
+            'peTtm': value.get('peTtm'), 'pb': value.get('pb'),
+            'peMean5y': value.get('peMean5y'), 'peLower5y': value.get('peLower5y'), 'peUpper5y': value.get('peUpper5y'),
+            'pbMean5y': value.get('pbMean5y'), 'pbLower5y': value.get('pbLower5y'), 'pbUpper5y': value.get('pbUpper5y'),
+            'windowStart': value.get('windowStart'), 'windowYears': value.get('windowYears'),
+            'windowObservations': value.get('windowObservations', 0),
+            'valuationDate': value.get('valuationDate'), 'reason': reason,
+        })
+    open_indices = [x['indexName'] for x in rows if x['decision'] == 'open']
+    summary = ('局部开窗：' + '、'.join(open_indices) + '；其余暂不开窗' if open_indices
+               else '全部暂不开窗：六宽基均未达到估值与流动性组合门槛')
+    return {'items': rows, 'openCount': len(open_indices), 'openIndices': open_indices,
+            'summary': summary, 'liquidity': liquidity, 'openScore': WINDOW_OPEN_SCORE,
+            'rule': (f'近{WINDOW_VALUATION_YEARS}年PE/PB各自均值±2σ，综合Z换算主分=50-25×Z；'
+                     f'三项流动性合计±15分，最终≥{WINDOW_OPEN_SCORE:.0f}分为开窗。'
+                     f'历史不足{WINDOW_VALUATION_MIN_YEARS}年、估值陈旧或缺失均暂不开窗。')}
 
 
 def build_long_window(data):
-    """只输出开窗/关窗：低位与当前绝对估值满足即可，RSI6临时窗独立。"""
+    """第0步逐宽基输出估值中枢开窗参考；RSI6极端临时窗仍独立。"""
     previous_window = dict(data.get('longWindow') or {})
     margin = ((data.get('bondData') or {}).get('marginTrading') or {})
-    temp = margin.get('temp') or ''
-    verdict = margin.get('verdict') or ''
-    items = (data.get('broadVcp') or {}).get('items') or []
-    top = {i['indexCode']: i for i in items if i.get('indexCode') in BROAD_TOP3}
-    states = {c: (top.get(c) or {}).get('state', '无数据') for c in BROAD_TOP3}
-    names = {'000016.SH': '上证50', '000300.SH': '沪深300', '000905.SH': '中证500'}
-    near = any(s in ('临近枢轴', '突破确认') for s in states.values())
-    all_high = bool(states) and all(s in ('高位发散', '破位', '无数据') for s in states.values())
-    observation = dict(data.get('broadObservation') or {})
-    valuation = _broad_window_valuation(observation.get('items') or [])
-    observation['items'] = valuation['items']
-    data['broadObservation'] = observation
-    position = _broad_price_position(data)
-    valuation_effect = ''
-    open_basis = ''
-    if all_high:
-        w = 'closed'
-        valuation_effect = '三大宽基均为高位发散/破位/无数据，风险优先，关窗'
-    elif position['support'] and valuation['support']:
-        w = 'open'
-        open_basis = 'low_position_valuation'
-        valuation_effect = '当前/近一年低位与绝对估值可接受同时满足，直接开窗'
-    elif '暖' in temp and near:
-        w = 'open'
-        open_basis = 'warm_pattern'
-        valuation_effect = '水温偏暖且宽基临近/突破，开窗'
-    else:
-        w = 'closed'
-        valuation_effect = '低位与绝对估值未同时满足，也没有暖水温形态或独立抄底信号，关窗'
-
-    # 债券只保留资金明显趋紧的关窗约束，不再设置半窗。
-    y10_1m = (((data.get('bondData') or {}).get('stats') or {}).get('1m_change') or {}).get('y10')
-    bond_note = ''
-    bond_tight = _window_number(y10_1m) and y10_1m >= 10
-    if bond_tight:
-        if w == 'open':
-            w = 'closed'
-            open_basis = ''
-        bond_note = f'10Y收益率近1月{y10_1m:+.0f}bp快速上行=资金趋紧，关窗'
-    elif _window_number(y10_1m) and y10_1m <= -10:
-        bond_note = f'10Y收益率近1月{y10_1m:+.0f}bp下行=资金面偏松（仅备注）'
+    temp, verdict = margin.get('temp') or '', margin.get('verdict') or ''
+    matrix = _broad_index_windows(data)
+    standard_window = 'open' if matrix['openCount'] else 'closed'
+    open_basis = 'valuation_center' if matrix['openCount'] else ''
+    w = standard_window
 
     osc = data.get('broadOsc') or {}
     sell_alerts = osc.get('sellAlerts') or []
@@ -2092,22 +2208,12 @@ def build_long_window(data):
     rebound_watch = osc.get('reboundWatch') or []
     osc_note = ''
     if sell_alerts:
-        w = 'closed'
-        open_basis = ''
-        osc_note = '🚨 强硬减仓警报：' + '、'.join(sell_alerts)
+        osc_note = '强硬减仓警报（独立技术信号）：' + '、'.join(sell_alerts)
     elif buy_windows:
-        if not all_high and not bond_tight:
-            if w != 'open':
-                open_basis = 'boll_reversal'
-            w = 'open'
-            osc_note = '完整抄底窗口：' + '、'.join(buy_windows) + '→开窗'
-        else:
-            osc_note = '完整抄底窗口：' + '、'.join(buy_windows) + '与风险门控冲突，仅观察'
-    if not sell_alerts and rebound_watch:
-        rebound_note = '超跌反弹观察：' + '、'.join(rebound_watch) + '（不单独开窗）'
-        osc_note = osc_note + '；' + rebound_note if osc_note else rebound_note
+        osc_note = '完整抄底（独立技术信号）：' + '、'.join(buy_windows)
+    if rebound_watch:
+        osc_note = (osc_note + '；' if osc_note else '') + '超跌反弹观察：' + '、'.join(rebound_watch)
 
-    standard_window = w
     current_date = (osc.get('trade_date') or (data.get('sectorFlows') or {}).get('trade_date') or '').replace('-', '')
     idx_cache = _load_json_cache(BROAD_IDX_CACHE_PATH, {})
     trading_days = sorted({r[0] for rows in idx_cache.values() for r in rows
@@ -2122,36 +2228,19 @@ def build_long_window(data):
     elif extreme['pendingConfirmation'] or extreme['expired']:
         osc_note = (osc_note + '；' if osc_note else '') + extreme['reason']
 
-    reason_parts = [f"水温{temp or '—'}（{verdict or '—'}）",
-                    '宽基形态：' + '，'.join(f"{names[c]}{states[c]}" for c in BROAD_TOP3),
-                    '位置：' + position['summary'], '估值：' + valuation['summary'], valuation_effect]
+    reason_parts = [matrix['summary'], matrix['liquidity']['summary']]
     if osc_note:
-        if sell_alerts:
-            reason_parts.insert(0, osc_note)
-        else:
-            reason_parts.append(osc_note)
-    if bond_note:
-        reason_parts.append(bond_note)
-    if w == 'closed':
-        reason_parts.append('关窗：下级信号仅观察')
-    elif extreme['active']:
-        reason_parts.append('RSI6极端临时窗：不是趋势反转确认，周内会变化')
-    elif open_basis == 'low_position_valuation':
-        reason_parts.append('开窗：低位叠加当前估值可接受，反弹赢面占优，但不保证反弹')
-    elif open_basis == 'boll_reversal':
-        reason_parts.append('开窗：完整抄底信号确认')
-    elif open_basis == 'warm_pattern':
-        reason_parts.append('开窗：水温偏暖且宽基临近/突破')
+        reason_parts.append(osc_note)
+    if extreme['active']:
+        reason_parts.append('RSI6极端临时窗独立覆盖，不解释为趋势反转确认')
     data['longWindow'] = {
         'window': w, 'standardWindow': standard_window,
         'windowType': 'extreme_rebound' if extreme['active'] else 'standard',
         'temporary': bool(extreme['active']), 'standardOpenBasis': open_basis or None,
         'temp': temp, 'verdict': verdict,
-        'broadStates': {names[c]: states[c] for c in BROAD_TOP3},
-        'nearPivot': bool(near), 'allHigh': bool(all_high),
-        'pricePosition': position,
-        'valuationGate': {**valuation, 'effect': valuation_effect},
-        'bondY10_1m': y10_1m, 'bondNote': bond_note,
+        'indexWindows': matrix,
+        'bondY10_1m': (((data.get('bondData') or {}).get('stats') or {}).get('1m_change') or {}).get('y10'),
+        'bondNote': matrix['liquidity']['items'][0]['reason'],
         'oscSellAlerts': sell_alerts, 'oscBuyWindows': buy_windows,
         'oscReboundWatch': rebound_watch, 'oscNote': osc_note,
         'extremeEvidence': extreme['extremeEvidence'], 'triggerIndices': extreme['triggerIndices'],
@@ -2159,15 +2248,12 @@ def build_long_window(data):
         'startedDate': extreme['startedDate'], 'remainingDays': extreme['remainingDays'],
         'extremeRebound': extreme, 'oversoldValuationWatch': oversold_watch,
         'reason': '；'.join(reason_parts),
-        'note': ('普通窗只输出open/closed：三大宽基至少2只当前或近一年低位，且六宽基至少2只'
-                 'PE_TTM≤15、PB≤1.5，即低位估值开窗；不再使用十年分位、历史高低估、估值评分或抛售衰竭组合。'
-                 '暖水温+临近/突破、无风险冲突的完整抄底也可开窗；10Y快速上行和强硬减仓优先关窗。'
-                 '六宽基当周动态RSI6≤20仍独立覆盖为extreme_rebound/temporary，不解释为趋势反转。'
-                 '周内数值会变化。所有信号仅供研究，非投资建议。'),
+        'note': (matrix['rule'] + ' RSI6极端临时窗保持独立，不改变各指数估值主结论。'
+                 '技术形态仍在第1步展示，不再与估值窗混算。所有信号仅供研究，非投资建议。'),
     }
     apply_futures_spot_water(data)
-    print(f"  longWindow: {w}（standard={standard_window}；basis={open_basis or '—'}；水温{temp or '—'}；"
-          f"位置{position['lowCount']}只；估值{valuation['acceptableCount']}只；{extreme['reason']}）")
+    print(f"  longWindow: {w}（standard={standard_window}；{matrix['summary']}；"
+          f"{matrix['liquidity']['summary']}；{extreme['reason']}）")
 
 
 # ══════════ 板块形态判定（2026-10-25 指数门槛放宽，个股精扫不变）══════════
@@ -3748,15 +3834,10 @@ def build_funnel(data):
     w = 'open' if lw.get('window') == 'open' else 'closed'
     lamp0 = '🟢' if w == 'open' else '🔴'
     extreme_open = lw.get('windowType') == 'extreme_rebound'
-    open_conclusions = {
-        'low_position_valuation': '开窗：当前/近一年低位，绝对估值可接受，反弹赢面占优',
-        'boll_reversal': '开窗：完整抄底信号确认',
-        'warm_pattern': '开窗：水温偏暖且宽基临近买点',
-    }
-    concl0 = ('开窗：当周动态RSI6极端修复临时窗，不等于趋势反转确认'
-              if extreme_open else
-              (open_conclusions.get(lw.get('standardOpenBasis'), '开窗：普通窗条件满足')
-               if w == 'open' else '关窗：当前低位或估值条件不足，只观察'))
+    concl0 = ((lw.get('indexWindows') or {}).get('summary')
+              or ('开窗：RSI6极端修复临时窗' if extreme_open else '全部暂不开窗'))
+    if extreme_open:
+        concl0 += '；另有RSI6极端修复临时窗（独立信号）'
     # 高股息逐指数榜和超跌估值只读现有证据，均不反向修改0步窗口。
     value_directions_summary = _oversold_value_directions_summary(data)
     if value_directions_summary:

@@ -74,11 +74,11 @@ export const broadOscFor = (data: any, indexCode: string) =>
 function windowConclusion(data: any) {
   const lw = data.longWindow || {};
   const observation = data.broadObservation;
-  const openBasis = lw.standardOpenBasis === 'low_position_valuation' ? '·低位+估值可接受'
-    : lw.standardOpenBasis === 'boll_reversal' ? '·完整抄底' : '';
-  const windowLabel = lw.windowType === 'extreme_rebound'
-    ? '开窗·RSI6极端修复临时窗（非反转确认）'
-    : lw.window === 'open' ? `开窗${openBasis}` : '关窗';
+  const windowLabel = lw.indexWindows?.summary
+    ? lw.indexWindows.summary
+    : lw.windowType === 'extreme_rebound'
+      ? '开窗·RSI6极端修复临时窗（非反转确认）'
+      : lw.window === 'open' ? '开窗' : '全部暂不开窗';
   const water = [
     lw.temp ? `水温${lw.temp}` : '',
     lw.verdict ? String(lw.verdict).replace(/[（）]/g, '') : '',
@@ -103,9 +103,8 @@ function windowConclusion(data: any) {
     }
   }
   if (observation) {
-    signals.push(`当周动态RSI6进入20以下区域（任一即可）${observation.qualifiedCount}只：` + (observation.items || []).map((r: any) =>
-      `${r.indexName}${r.qualified ? '✓' : '—'} ${r.dynamicWeeklyRsiDate || '缺'} 动态RSI6=${r.dynamicWeeklyRsi6 ?? '—'}`
-    ).join('；') + '；周内会变化');
+    const triggers = (observation.qualifiedIndices || []).join('、') || '无';
+    signals.push(`RSI6极端临时窗${observation.qualifiedCount}只：${triggers}（独立信号，不改估值主结论）`);
   }
   const valueDirections = oversoldValueDirectionsText(data);
   if (valueDirections) signals.push(valueDirections);
@@ -165,7 +164,7 @@ function sectorConclusion(data: any, step: any) {
 }
 
 const GUIDES: Record<string, string> = {
-  window: '只输出开窗/关窗：当前或近一年低位≥2只＋绝对估值可接受≥2只即开窗；不看十年分位和评分',
+  window: '逐指数只给开窗/暂不开窗：近5年PE/PB均值±2σ为主，债券、国内与海外流动性各±5分；不足4年或数据陈旧不硬开窗',
   broad: '宽基形态＋超买超卖＋ETF，只点触发项',
   sector: '核心沿用原严格门；观察层补漏但不升级共振；ETF仅用可靠映射',
   vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；底部反转须周线底部+完整资金+估值确认，日线瑕疵只入储备；高股息仅按各宽基自身周RSI6<20开榜',

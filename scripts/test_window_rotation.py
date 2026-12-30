@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,47 +28,44 @@ def quiet_extreme(*_args, **_kwargs):
 
 class LongWindowRegressionTests(unittest.TestCase):
     @staticmethod
-    def valuation_item(code, name, pe, pb, fresh=True, sufficient=True, pe_ttm=None, pb_value=None):
+    def valuation_item(code, name, base=50.0, z=0.0, eligible=True, years=5.0):
         return {
-            'indexCode': code, 'indexName': name, 'pePct10y': pe, 'pbPct10y': pb,
-            'peTtm': pe_ttm, 'pb': pb_value,
-            'fresh': fresh, 'sufficientHistory': sufficient, 'valuationDate': '20261229',
-            'historyStart': '20161229', 'observations': 2428,
+            'indexCode': code, 'indexName': name, 'peTtm': 12.0, 'pb': 1.2,
+            'fresh': True, 'valuationDate': '20261229',
+            'windowEligible': eligible, 'valuationBaseScore': base if eligible else None,
+            'valuationZ5y': z if eligible else None, 'peZ5y': z if eligible else None,
+            'pbZ5y': z if eligible else None, 'windowYears': years,
+            'windowStart': '20211229' if years >= 4 else '20240923',
+            'windowObservations': 1212 if years >= 4 else 550,
+            'windowReason': ('估值中枢样本有效' if eligible else f'可得历史仅{years:.1f}年，不足4年，暂不开窗'),
         }
 
-    @staticmethod
-    def acceptable_valuations():
-        return [
-            LongWindowRegressionTests.valuation_item(
-                '000016.SH', '上证50', 90.8, 70.5, pe_ttm=12, pb_value=1.2),
-            LongWindowRegressionTests.valuation_item(
-                '000300.SH', '沪深300', 80.0, 75.0, pe_ttm=13, pb_value=1.4),
-        ]
-
-    def make_data(self, temp='🔴冷', state='无形态', valuations=None, low_price=(), year_low=()):
-        codes = ('000016.SH', '000300.SH', '000905.SH')
-        names = {'000016.SH': '上证50', '000300.SH': '沪深300', '000905.SH': '中证500'}
+    def make_data(self, overrides=None, bond_change=0.0, dr007=1.40, us_change=0.0):
+        values = [self.valuation_item(code, name) for code, name in ud.OBSERVATION_INDICES]
+        for item in values:
+            if overrides and item['indexCode'] in overrides:
+                values[values.index(item)] = self.valuation_item(
+                    item['indexCode'], item['indexName'], **overrides[item['indexCode']])
+        us_latest = 5.0
         return {
+            'funnel': {'trade_date': '2026-12-29'},
             'bondData': {
-                'marginTrading': {'temp': temp, 'verdict': '不支持' if '冷' in temp else '支持'},
-                'stats': {'1m_change': {'y10': -6.6}},
+                'marginTrading': {'temp': '🔴冷', 'verdict': '不支持'},
+                'stats': {'latest': {'date': '2026-12-29'}, '1m_change': {'y10': bond_change}},
+                'liquidityTools': {'updateTime': '2026-12-29', 'dr007': dr007, 'policyRate': 1.40},
+                'us': {
+                    'latest': {'date': '2026-12-29', 'y10': us_latest},
+                    'history': [
+                        {'date': '2026-11-28', 'y10': us_latest - us_change / 100},
+                        {'date': '2026-12-29', 'y10': us_latest},
+                    ],
+                },
             },
-            'broadTrend': {
-                'trade_date': '2026-12-29',
-                'items': [{
-                    'indexCode': c, 'indexName': names[c],
-                    'tier': '低位' if c in low_price else '半路',
-                    'pricePct1y': 20.0 if c in year_low else 60.0,
-                    'distHigh250': -25.0 if c in year_low else -5.0,
-                    'positionLow': c in low_price or c in year_low,
-                } for c in codes],
-            },
-            'broadVcp': {'items': [{'indexCode': code, 'state': state} for code in codes]},
+            'broadObservation': {'tradeDate': '20261229', 'items': values},
             'broadOsc': {
                 'trade_date': '2026-12-29', 'sellAlerts': [], 'buyWindows': [], 'reboundWatch': [],
                 'items': [],
             },
-            'broadObservation': {'items': valuations or []},
         }
 
     def build(self, data, extreme=quiet_extreme):
@@ -77,107 +75,108 @@ class LongWindowRegressionTests(unittest.TestCase):
             ud.build_long_window(data)
         return data['longWindow']
 
-    def test_no_low_position_or_valuation_is_closed(self):
+    def test_neutral_center_means_all_indices_temporarily_closed(self):
         result = self.build(self.make_data())
         self.assertEqual(result['window'], 'closed')
         self.assertEqual(result['standardWindow'], 'closed')
-        self.assertFalse(result['nearPivot'])
-        self.assertNotIn('sellingExhaustion', result)
+        self.assertEqual(result['indexWindows']['openCount'], 0)
+        self.assertTrue(all(x['decision'] == 'closed' for x in result['indexWindows']['items']))
+        self.assertNotIn('pricePosition', result)
+        self.assertNotIn('valuationGate', result)
 
-    def test_cold_near_pattern_alone_is_closed_without_low_position_and_valuation(self):
-        result = self.build(self.make_data(state='临近枢轴'))
-        self.assertTrue(result['nearPivot'])
-        self.assertEqual(result['window'], 'closed')
-
-    def test_warm_water_requires_near_pivot_or_breakout(self):
-        self.assertEqual(self.build(self.make_data(temp='🟢暖'))['window'], 'closed')
-        self.assertEqual(self.build(self.make_data(temp='🟢暖', state='临近枢轴'))['window'], 'open')
-        self.assertEqual(self.build(self.make_data(temp='🟢暖', state='突破确认'))['window'], 'open')
-
-    def test_20261229_real_snapshot_opens_and_ignores_ten_year_percentiles(self):
-        valuations = [
-            self.valuation_item('000016.SH', '上证50', 90.8, 70.5, pe_ttm=11.9987, pb_value=1.2866),
-            self.valuation_item('000300.SH', '沪深300', 58.4, 26.7, pe_ttm=13.168, pb_value=1.3564),
-            self.valuation_item('000510.SH', '中证A500', 39.6, 22.7, pe_ttm=15.3982, pb_value=1.5082),
-            self.valuation_item('000905.SH', '中证500', 46.5, 44.3, pe_ttm=25.2183, pb_value=1.8565),
-            self.valuation_item('000688.SH', '科创50', 5.6, 80.6, pe_ttm=39.7694, pb_value=6.9167),
-            self.valuation_item('399673.SZ', '创业板50', 0.1, 3.6, pe_ttm=19.4499, pb_value=3.5876),
-        ]
-        result = self.build(self.make_data(
-            valuations=valuations, low_price=('000300.SH', '000905.SH')))
-        self.assertEqual(result['window'], 'open')
-        self.assertEqual(result['standardWindow'], 'open')
-        self.assertEqual(result['standardOpenBasis'], 'low_position_valuation')
-        self.assertEqual(result['pricePosition']['lowCount'], 2)
-        self.assertEqual(result['pricePosition']['lowIndices'], ['沪深300', '中证500'])
-        self.assertEqual(result['valuationGate']['acceptableCount'], 2)
-        self.assertEqual(result['valuationGate']['acceptableIndices'], ['上证50', '沪深300'])
-        self.assertNotIn('score', result['valuationGate'])
-        self.assertNotIn('risk', result['valuationGate'])
-
-    def test_valuation_alone_cannot_open(self):
-        result = self.build(self.make_data(valuations=self.acceptable_valuations()))
-        self.assertTrue(result['valuationGate']['support'])
-        self.assertFalse(result['pricePosition']['support'])
-        self.assertEqual(result['window'], 'closed')
-
-    def test_low_position_alone_cannot_open(self):
-        result = self.build(self.make_data(low_price=('000300.SH', '000905.SH')))
-        self.assertTrue(result['pricePosition']['support'])
-        self.assertFalse(result['valuationGate']['support'])
-        self.assertEqual(result['window'], 'closed')
-
-    def test_one_acceptable_valuation_is_not_enough(self):
-        result = self.build(self.make_data(
-            valuations=self.acceptable_valuations()[:1], low_price=('000300.SH', '000905.SH')))
-        self.assertEqual(result['valuationGate']['acceptableCount'], 1)
-        self.assertEqual(result['window'], 'closed')
-
-    def test_one_year_low_position_counts_without_short_term_low_tier(self):
-        result = self.build(self.make_data(
-            valuations=self.acceptable_valuations(), year_low=('000300.SH', '000905.SH')))
-        self.assertEqual(result['pricePosition']['lowCount'], 2)
-        self.assertEqual(result['window'], 'open')
-
-    def test_absolute_value_needs_fresh_positive_values_but_not_long_history(self):
-        items = [
-            self.valuation_item('000016.SH', '上证50', None, None, sufficient=False,
-                                pe_ttm=12, pb_value=1.2),
-            self.valuation_item('000300.SH', '沪深300', None, None, sufficient=False,
-                                pe_ttm=13, pb_value=1.4),
-            self.valuation_item('000510.SH', '中证A500', None, None, fresh=False,
-                                pe_ttm=12, pb_value=1.2),
-        ]
-        gate = ud._broad_window_valuation(items)
-        self.assertTrue(gate['support'])
-        self.assertEqual(gate['acceptableCount'], 2)
-        self.assertNotIn('score', gate)
-
-    def test_bond_tightness_closes_low_valuation_window(self):
-        data = self.make_data(valuations=self.acceptable_valuations(),
-                              low_price=('000300.SH', '000905.SH'))
-        data['bondData']['stats']['1m_change']['y10'] = 12
-        self.assertEqual(self.build(data)['window'], 'closed')
-
-    def test_boll_can_open_but_strong_sell_alert_has_priority(self):
-        data = self.make_data()
-        data['broadOsc']['buyWindows'] = ['沪深300']
+    def test_only_low_valuation_index_opens_and_market_is_partial_open(self):
+        data = self.make_data({'399673.SZ': {'base': 88.9, 'z': -1.556}})
         result = self.build(data)
         self.assertEqual(result['window'], 'open')
-        self.assertEqual(result['standardOpenBasis'], 'boll_reversal')
-        data = self.make_data(valuations=self.acceptable_valuations(),
-                              low_price=('000300.SH', '000905.SH'))
-        data['broadOsc']['sellAlerts'] = ['沪深300']
-        self.assertEqual(self.build(data)['window'], 'closed')
+        self.assertEqual(result['standardOpenBasis'], 'valuation_center')
+        self.assertEqual(result['indexWindows']['openIndices'], ['创业板50'])
+        self.assertIn('局部开窗：创业板50', result['indexWindows']['summary'])
+        decisions = {x['indexName']: x['decision'] for x in result['indexWindows']['items']}
+        self.assertEqual(decisions['上证50'], 'closed')
+        self.assertEqual(decisions['创业板50'], 'open')
 
-    def test_extreme_rsi_window_still_overrides_closed_standard_window(self):
+    def test_supportive_liquidity_can_tip_borderline_valuation(self):
+        data = self.make_data({'000300.SH': {'base': 65.0, 'z': -0.6}},
+                              bond_change=-12, dr007=1.30, us_change=-12)
+        result = self.build(data)
+        liquidity = result['indexWindows']['liquidity']
+        self.assertEqual([x['score'] for x in liquidity['items']], [5, 5, 5])
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
+        self.assertEqual(row['score'], 80.0)
+        self.assertEqual(row['decision'], 'open')
+
+    def test_adverse_liquidity_only_deducts_fifteen_not_more(self):
+        data = self.make_data({'000300.SH': {'base': 75.0, 'z': -1.0}},
+                              bond_change=12, dr007=1.50, us_change=12)
+        result = self.build(data)
+        self.assertEqual(result['indexWindows']['liquidity']['total'], -15)
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
+        self.assertEqual(row['score'], 60.0)
+        self.assertEqual(row['decision'], 'closed')
+
+    def test_short_history_is_explicitly_closed_without_fake_score(self):
+        data = self.make_data({'000510.SH': {'base': 95.0, 'z': -1.8, 'eligible': False, 'years': 2.3}})
+        result = self.build(data)
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000510.SH')
+        self.assertEqual(row['decision'], 'closed')
+        self.assertIsNone(row['score'])
+        self.assertIn('不足4年', row['reason'])
+
+    def test_stale_overseas_data_scores_zero(self):
+        data = self.make_data()
+        data['bondData']['us']['latest']['date'] = '2026-07-02'
+        result = self.build(data)
+        overseas = result['indexWindows']['liquidity']['items'][2]
+        self.assertFalse(overseas['fresh'])
+        self.assertEqual(overseas['score'], 0)
+        self.assertIn('陈旧', overseas['reason'])
+
+    def test_five_year_center_computes_boll_bands_and_z(self):
+        end = datetime(2026, 12, 29)
+        rows = []
+        for i in range(1500):
+            date = (end - timedelta(days=1499 - i)).strftime('%Y%m%d')
+            rows.append([date, 9.0 if i % 2 == 0 else 11.0, 0.9 if i % 2 == 0 else 1.1])
+        rows[-1] = ['20261229', 8.0, 0.8]
+        result = ud._broad_valuation_center(rows, fresh=True)
+        self.assertTrue(result['windowFullHistory'])
+        self.assertTrue(result['windowEligible'])
+        self.assertAlmostEqual(result['peMean5y'], 10.0, places=1)
+        self.assertAlmostEqual(result['peLower5y'], 8.0, places=1)
+        self.assertLess(result['valuationZ5y'], -1.5)
+        self.assertGreater(result['valuationBaseScore'], 80)
+
+    def test_center_rejects_less_than_four_years(self):
+        end = datetime(2026, 12, 29)
+        rows = [[(end - timedelta(days=699 - i)).strftime('%Y%m%d'), 10 + (i % 3), 1.2]
+                for i in range(700)]
+        result = ud._broad_valuation_center(rows, fresh=True)
+        self.assertFalse(result['windowFullHistory'])
+        self.assertFalse(result['windowEligible'])
+        self.assertIn('不足4年', result['windowReason'])
+
+    def test_extreme_rsi_does_not_change_valuation_matrix(self):
         def active_extreme(*_args, **_kwargs):
             return {**quiet_extreme(), 'active': True, 'reason': '测试：RSI6极端临时窗'}
         result = self.build(self.make_data(), extreme=active_extreme)
         self.assertEqual(result['standardWindow'], 'closed')
         self.assertEqual(result['window'], 'open')
-        self.assertEqual(result['windowType'], 'extreme_rebound')
-        self.assertTrue(result['temporary'])
+        self.assertEqual(result['indexWindows']['openCount'], 0)
+        self.assertTrue(all(x['decision'] == 'closed' for x in result['indexWindows']['items']))
+
+    def test_us_treasury_official_csv_updates_history(self):
+        class Response:
+            text = 'Date,"2 Yr","5 Yr","10 Yr","30 Yr"\n12/29/2026,4.85,4.89,5.07,5.46\n'
+
+            @staticmethod
+            def raise_for_status():
+                return None
+
+        data = {'bondData': {'us': {'history': []}}}
+        with patch.object(ud.requests, 'get', return_value=Response()):
+            self.assertTrue(ud.fetch_us_treasury_liquidity('20261229', data))
+        self.assertEqual(data['bondData']['us']['latest']['y10'], 5.07)
+        self.assertEqual(data['bondData']['us']['latest']['date'], '2026-12-29')
 
 
 class RotationPenaltyTests(unittest.TestCase):

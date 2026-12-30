@@ -289,29 +289,46 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                       </div>
                       <p className="text-[11px] text-slate-400 mb-2">{st.guide}</p>
 
-                      {st.key === 'window' && data.broadObservation && (
+                      {st.key === 'window' && (
                         <div className="mb-2 rounded-lg border border-sky-100 bg-sky-50/50 px-2 py-1.5">
-                          <p className="text-[10px] font-semibold text-sky-800">
-                            当周动态RSI6进入20以下区域：{data.broadObservation.qualifiedCount}只触发（任一即可） · 最新{data.broadObservation.tradeDate || '日期缺失'} · 周内会变化 · 估值参与普通窗口，不否决RSI6极端临时窗
-                          </p>
-                          {(data.longWindow?.pricePosition || data.longWindow?.valuationGate) && (
-                            <div className="mt-1 rounded border border-sky-100 bg-white/70 px-1.5 py-1 text-[10px] text-slate-600">
-                              {data.longWindow.pricePosition && <p>{data.longWindow.pricePosition.summary}</p>}
-                              {data.longWindow.valuationGate && (
-                                <p className="mt-0.5 font-semibold text-sky-800">
-                                  {data.longWindow.valuationGate.summary} · {data.longWindow.valuationGate.effect}（PE_TTM≤15且PB≤1.5）
-                                </p>
-                              )}
-                            </div>
-                          )}
-                          <div className="mt-1 grid gap-1">
-                            {data.broadObservation.items.map((r) => (
-                              <div key={r.indexCode} className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-slate-600" title={r.rsiReason || ''}>
-                                <span className={`font-semibold ${r.qualified ? 'text-emerald-700' : 'text-slate-700'}`}>{r.qualified ? '✓' : '—'} {r.indexName}</span>
-                                <span>当周动态RSI6 {r.dynamicWeeklyRsi6 ?? '—'}（{r.dynamicWeeklyRsiDate || '缺'}）· {r.inOversoldZone ? '处于20以下区域' : r.dynamicWeeklyFresh ? '未处于20以下区域' : '行情缺失或不新鲜'}</span>
+                          {data.longWindow?.indexWindows && (
+                            <>
+                              <p className="text-[11px] font-bold text-sky-900">逐指数结论｜{data.longWindow.indexWindows.summary}</p>
+                              <div className="mt-1.5 grid gap-1.5 md:grid-cols-2">
+                                {data.longWindow.indexWindows.items.map((r) => (
+                                  <div key={r.indexCode} className="flex items-center gap-x-2 gap-y-0.5 flex-wrap rounded border border-sky-100 bg-white/80 px-2 py-1.5" title={r.reason}>
+                                    <span className="text-xs font-semibold text-slate-800">{r.indexName}</span>
+                                    <Badge className={`text-[10px] h-5 border-0 ${r.decision === 'open' ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'}`}>{r.reference}</Badge>
+                                    {r.z != null ? (
+                                      <span className="text-[10px] text-slate-600">
+                                        近{r.windowYears}年 Z {r.z >= 0 ? '+' : ''}{(r.z + Math.sign(r.z) * 1e-9).toFixed(2)}σ · {r.zone} · 主分{r.baseScore?.toFixed(0) ?? '—'} · 流动{r.liquidityAdjustment != null && r.liquidityAdjustment >= 0 ? '+' : ''}{r.liquidityAdjustment ?? '—'}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] text-slate-500">可得历史{r.windowYears}年 · {r.reason}</span>
+                                    )}
+                                  </div>
+                                ))}
                               </div>
-                            ))}
-                          </div>
+                              <p className="mt-1.5 text-[10px] font-semibold text-sky-800">{data.longWindow.indexWindows.liquidity.summary}</p>
+                              <p className="mt-0.5 text-[10px] text-slate-500">{data.longWindow.indexWindows.liquidity.items.map((x) => x.reason).join('；')}</p>
+                              <p className="mt-1 text-[10px] text-slate-400">{data.longWindow.indexWindows.rule}</p>
+                            </>
+                          )}
+                          {data.broadObservation && (
+                            <details className="mt-1.5 border-t border-sky-100 pt-1.5">
+                              <summary className="cursor-pointer text-[10px] font-semibold text-sky-800">
+                                RSI6极端临时窗明细：{data.broadObservation.qualifiedCount}只触发 · 独立于估值主结论
+                              </summary>
+                              <div className="mt-1 grid gap-1">
+                                {data.broadObservation.items.map((r) => (
+                                  <div key={r.indexCode} className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-slate-600" title={r.rsiReason || ''}>
+                                    <span className={`font-semibold ${r.qualified ? 'text-emerald-700' : 'text-slate-700'}`}>{r.qualified ? '✓' : '—'} {r.indexName}</span>
+                                    <span>当周动态RSI6 {r.dynamicWeeklyRsi6 ?? '—'}（{r.dynamicWeeklyRsiDate || '缺'}）· {r.inOversoldZone ? '处于20以下区域' : r.dynamicWeeklyFresh ? '未处于20以下区域' : '行情缺失或不新鲜'}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          )}
                         </div>
                       )}
 
