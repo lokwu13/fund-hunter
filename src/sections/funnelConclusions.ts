@@ -46,10 +46,10 @@ export const dividendDefenseText = (data: any) => {
   const boards = (data.dividendWatch?.indexBoards || []).filter((board: any) => board.open);
   if (!boards.length) return '';
   const parts = boards.map((board: any) => {
-    const leaders = (board.items || []).slice(0, 3).map((r: any) => `${r.name}${r.dvTtm}%`).join('、') || '暂无有效正股息率项';
+    const leaders = (board.items || []).slice(0, 3).map((r: any) => `${r.name}${r.dvTtm}%`).join('、') || '暂无连续5年分红合格项';
     return `${board.indexName}周RSI6=${board.weeklyRsi6 ?? '—'}（${board.asOf || '日期缺失'}）实际${board.count || 0}只：${leaders}`;
   });
-  return `逐指数高股息防御（严格RSI6<20，20整不触发）｜${parts.join('｜')}｜仅本指数成分正股息率降序前10，不足10不凑数；高股息≠安全/买点`;
+  return `逐指数高股息防御（严格RSI6<20＋连续5年已实施现金分红）｜${parts.join('｜')}｜剔除断档、短期突击分红与历史缺失后，按正股息率降序取前10；高股息≠安全/买点`;
 };
 
 const oversoldWait = (items: any[]) => {
@@ -167,7 +167,7 @@ const GUIDES: Record<string, string> = {
   window: '逐指数只给开窗/暂不开窗：近5年PE/PB均值±2σ为主，债券、国内与海外流动性各±5分；不足4年或数据陈旧不硬开窗',
   broad: '宽基形态＋超买超卖＋ETF，只点触发项',
   sector: '核心沿用原严格门；观察层补漏但不升级共振；ETF仅用可靠映射',
-  vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；底部反转须周线底部+完整资金+估值确认，日线瑕疵只入储备；高股息仅按各宽基自身周RSI6<20开榜',
+  vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；底部反转须周线底部+完整资金+估值确认，日线瑕疵只入储备；高股息先过近5年连续已实施现金分红，再按各宽基自身周RSI6<20开榜',
   mine: '入围标的资金、消息与交易风险排查',
 };
 

@@ -32,6 +32,8 @@ from sector_valuation_history import (group_valuation_snapshot, history_valuatio
                                       month_end_sample_dates, MIN_HISTORY_SAMPLES,
                                       MIN_METRIC_COUNT, MIN_METRIC_COVERAGE)
 from oversold_concept_members import (OVERSOLD_CONCEPT_SOURCES, ensure_oversold_concept_members)
+from dividend_history import (DIVIDEND_HISTORY_FIELDS, DIVIDEND_HISTORY_SOURCE, DIVIDEND_HISTORY_YEARS,
+                              dividend_history_evidence, normalize_dividend_rows)
 
 # ── Configuration ──
 TUSHARE_TOKEN = os.environ.get('TUSHARE_TOKEN', '')
@@ -4334,7 +4336,7 @@ def build_funnel(data):
                  '→3个股形态分共振组与形态观察组：🔗共振=原items中第2步核心板块；fixed_base标固定区间收缩且不升精选，strict/low_vol_tight VCP或杯柄仍需近10缓存日主力净流入≥6天；'
                  '无瑕疵平台/底部另须完整区间净流入>0且≥4天，无瑕疵旗形≥6天；track/reserveReasons/defects分别记录子层、观察原因与具体瑕疵。'
                  '板块中性/偏弱只影响sectorLink说明，不隐藏形态；重大排雷股从正常、模糊和观察展示统一排除；近20个交易日（约一个月）任一日盘中最低价严格跌破此前60个交易日最低点者，由扫描端和漏斗日K复核双重排除，覆盖共振、精选、储备、底部反转及底部结构观察，等于前低不算，历史不足标待核验；固定个股与高股息独立榜不适用；bottomShapeRows仅底部资格合格/待核验且未命中一年高位门和近期60日新低门，资格合格不等于即时买点。'
-                 '高股息防御按六宽基自身新鲜当周动态Wilder RSI6严格<20逐指数开门；每榜只取本指数成分正TTM股息率原始值降序前10，20整不触发，不做全市场混排或行业概念分组，也不叠加形态、位置、估值分位、缩量、均线、市值或资金流门。'
+                 '高股息防御按六宽基自身新鲜当周动态Wilder RSI6严格<20逐指数开门；先要求近5个完整会计年度连续已实施现金分红，同年多次合并，预案/历史缺失/断档/短期突击分红均剔除，再取本指数成分正TTM股息率原始值降序前10；20整不触发，不做全市场混排或行业概念分组，也不叠加形态、位置、估值分位、缩量、均线、市值或资金流门。'
                  '→4排雷（范围=第2步核心/观察龙头∪第3步入围及排雷排除股∪持仓观察股，复用mineWatch缓存）。'
                  '状态灯🟢可看/🟡谨慎/🔴停；窗口🔴时下级全部降级为观察但绝不隐藏。'),
     }
@@ -7439,9 +7441,55 @@ def ensure_dividend_members(pro, trade_date):
         print(f'  Warning: dividend stock_basic failed (keep cached names): {str(e)[:60]}')
     c = {'updated': trade_date, 'members': members, 'names': names,
          'memberSnapshots': member_snapshots, 'indices': list(DIVIDEND_POOL_INDICES),
+         'dividendHistories': dict(c.get('dividendHistories') or {}),
+         'dividendHistoryErrors': dict(c.get('dividendHistoryErrors') or {}),
          'source': 'Tushare index_weight最新可见成分快照；stock_basic名称缓存'}
     _save_json_cache(DIVIDEND_MEMBERS_PATH, c)
     return c
+
+
+DIVIDEND_HISTORY_REFRESH_DAYS = 7
+
+
+def _dividend_history_due(record, trade_date):
+    try:
+        fetched = datetime.strptime(str(record.get('fetchedAt') or ''), '%Y%m%d')
+        effective = datetime.strptime(trade_date, '%Y%m%d')
+        return fetched > effective or (effective - fetched).days >= DIVIDEND_HISTORY_REFRESH_DAYS
+    except (TypeError, ValueError):
+        return True
+
+
+def ensure_dividend_histories(pro, trade_date, member_cache, codes):
+    """仅对触发指数的正股息率候选取历史；7天增量缓存，失败保留旧证据，未知不放行。"""
+    histories = dict((member_cache or {}).get('dividendHistories') or {})
+    errors = {}
+    attempted = 0
+    for code in sorted(set(codes or [])):
+        old = histories.get(code) or {}
+        if old.get('rows') is not None and not _dividend_history_due(old, trade_date):
+            continue
+        attempted += 1
+        try:
+            time.sleep(API_DELAY)
+            frame = pro.dividend(ts_code=code, fields=DIVIDEND_HISTORY_FIELDS)
+            if frame is None:
+                raise RuntimeError('dividend返回None')
+            rows = normalize_dividend_rows(frame.to_dict('records'))
+            histories[code] = {'fetchedAt': trade_date, 'rows': rows, 'source': DIVIDEND_HISTORY_SOURCE}
+        except Exception as exc:
+            errors[code] = str(exc)[:240]
+            if old.get('rows') is not None:
+                histories[code] = old
+        if attempted % 20 == 0:
+            member_cache['dividendHistories'] = histories
+            member_cache['dividendHistoryErrors'] = errors
+            _save_json_cache(DIVIDEND_MEMBERS_PATH, member_cache)
+    member_cache['dividendHistories'] = histories
+    member_cache['dividendHistoryErrors'] = errors
+    if attempted or errors:
+        _save_json_cache(DIVIDEND_MEMBERS_PATH, member_cache)
+    return histories, errors
 
 
 MARKET_VALUATION_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -7851,9 +7899,27 @@ INDEX_DIVIDEND_TOP_N = 10
 INDEX_DIVIDEND_RSI_THRESHOLD = 20.0
 
 
+def _dividend_record_yield(record):
+    try:
+        raw = record.get('dvTtm') if record else None
+        value = None if raw is None or pd.isna(raw) else float(raw)
+        if value is not None and (not pd.notna(value) or value in (float('inf'), float('-inf'))):
+            return None
+        return value
+    except (TypeError, ValueError):
+        return None
+
+
+def _cached_dividend_evidence(member_cache, code, trade_date):
+    record = ((member_cache or {}).get('dividendHistories') or {}).get(code) or {}
+    if record.get('rows') is None:
+        return None
+    return dividend_history_evidence(record['rows'], trade_date, DIVIDEND_HISTORY_YEARS)
+
+
 def _index_dividend_boards(observation, member_cache, records, trade_date,
                            snapshot_status='ok', snapshot_error=None):
-    """六指数独立资格、隔离成分和原始dv_ttm严格降序；无其它股票资格门。"""
+    """六指数独立开门；先过近5个完整年度连续现金分红，再按原始dv_ttm降序。"""
     effective = str(trade_date).replace('-', '')
     observed = {x.get('indexCode'): x for x in (observation or {}).get('items') or []}
     members = (member_cache or {}).get('members') or {}
@@ -7874,9 +7940,12 @@ def _index_dividend_boards(observation, member_cache, records, trade_date,
             'membershipSource': 'Tushare index_weight最新可见成分快照',
             'snapshotMatchedCount': 0, 'validDividendCount': 0,
             'missingDividendCount': 0, 'nonPositiveDividendCount': 0,
+            'longTermDividendCount': 0, 'shortDividendHistoryCount': 0,
+            'missingDividendHistoryCount': 0, 'requiredDividendYears': DIVIDEND_HISTORY_YEARS,
             'dividendCoveragePct': None,
-            'dividendSource': 'Tushare daily_basic.dv_ttm（股息率TTM，%）',
-            'missingPolicy': '成分无当日快照或dv_ttm缺失/非数值计缺失；零/负值单列；均不入选、不补0、不虚构',
+            'dividendSource': 'Tushare daily_basic.dv_ttm + dividend已实施现金分红历史',
+            'missingPolicy': ('股息率缺失/非数值/非正不入选；分红历史缺失、非实施、只有预案、'
+                              '近5个完整年度断档或仅一两年/几个季度分红均不入选，不补0、不虚构'),
         }
         board = {
             'indexCode': code, 'indexName': name, 'open': opened, 'visible': opened,
@@ -7888,8 +7957,9 @@ def _index_dividend_boards(observation, member_cache, records, trade_date,
             'status': 'missing' if opened else 'not_requested',
             'rankingLocked': opened, 'snapshotError': snapshot_error if opened else None,
             'requestedCount': INDEX_DIVIDEND_TOP_N, 'count': 0, 'items': [], 'coverage': coverage,
-            'source': '指数行情与成分：Tushare；股息率：Tushare daily_basic.dv_ttm',
-            'rankingMethod': '仅本指数成分中dv_ttm>0者按原始值严格降序、代码升序打破并列，最多前10；不足10显示实际数量',
+            'source': '指数行情、成分、daily_basic.dv_ttm与dividend分红历史：Tushare',
+            'rankingMethod': ('本指数成分先满足近5个完整会计年度每年至少一笔已实施现金分红（同年多次合并），'
+                              '再取dv_ttm>0者按原始值严格降序、代码升序破并列，最多前10'),
             'reasons': ([] if opened else ['本指数自身未严格满足周RSI6<20或行情日期不新鲜：清空旧项，不展示本指数榜']),
         }
         if not opened:
@@ -7904,13 +7974,7 @@ def _index_dividend_boards(observation, member_cache, records, trade_date,
         eligible = []
         for constituent in constituents:
             record = (records or {}).get(constituent)
-            try:
-                raw_dv = record.get('dvTtm') if record else None
-                dv = None if raw_dv is None or pd.isna(raw_dv) else float(raw_dv)
-                if dv is not None and (not pd.notna(dv) or dv in (float('inf'), float('-inf'))):
-                    dv = None
-            except (TypeError, ValueError):
-                dv = None
+            dv = _dividend_record_yield(record)
             if dv is None:
                 coverage['missingDividendCount'] += 1
                 continue
@@ -7918,25 +7982,42 @@ def _index_dividend_boards(observation, member_cache, records, trade_date,
             if dv <= 0:
                 coverage['nonPositiveDividendCount'] += 1
                 continue
+            coverage['validDividendCount'] += 1
+            history = _cached_dividend_evidence(member_cache, constituent, effective)
+            if history is None:
+                coverage['missingDividendHistoryCount'] += 1
+                continue
+            if not history['qualified']:
+                coverage['shortDividendHistoryCount'] += 1
+                continue
             eligible.append({
                 'indexCode': code, 'indexName': name, 'code': constituent,
                 'name': str(names.get(constituent) or constituent), 'dvTtmRaw': dv,
-                'tradeDate': record.get('tradeDate'), 'source': 'Tushare daily_basic.dv_ttm',
+                'tradeDate': record.get('tradeDate'), 'source': 'Tushare daily_basic.dv_ttm + dividend',
+                'dividendYears': history['dividendYears'],
+                'dividendYearCount': history['dividendYearCount'],
+                'dividendHistoryLabel': history['label'],
+                'dividendHistoryReason': history['reason'],
+                'dividendHistoryDate': history['evidenceDate'],
+                'dividendHistorySource': history['source'],
             })
         eligible.sort(key=lambda x: (-x['dvTtmRaw'], x['code']))
-        coverage['validDividendCount'] = len(eligible)
-        coverage['dividendCoveragePct'] = round(len(eligible) / len(constituents) * 100, 2) if constituents else None
+        coverage['longTermDividendCount'] = len(eligible)
+        coverage['dividendCoveragePct'] = (round(coverage['validDividendCount'] / len(constituents) * 100, 2)
+                                           if constituents else None)
         items = []
         for rank, item in enumerate(eligible[:INDEX_DIVIDEND_TOP_N], 1):
             items.append({k: v for k, v in {**item, 'rank': rank,
                                             'dvTtm': round(item['dvTtmRaw'], 4)}.items() if k != 'dvTtmRaw'})
         board.update({'status': 'ok', 'rankingLocked': False, 'count': len(items), 'items': items})
         board['reasons'] = [
-            f'本指数成分{len(constituents)}只；有效正股息率{len(eligible)}只，缺失{coverage["missingDividendCount"]}只，零/负{coverage["nonPositiveDividendCount"]}只；实际展示{len(items)}只',
-            '只使用本指数成分与正dv_ttm排序；不叠加形态、价格位置、估值分位、缩量、均线、市值、资金流或排雷门',
+            (f'成分{len(constituents)}只；正股息率{coverage["validDividendCount"]}只，其中连续5年分红{len(eligible)}只；'
+             f'分红断档/不足{coverage["shortDividendHistoryCount"]}只，历史缺失{coverage["missingDividendHistoryCount"]}只；'
+             f'实际展示{len(items)}只'),
+            '同年年度/季度分红合并计1年；预案不算实施；历史未知不放行；不叠加形态、估值、市值或资金流门',
         ]
         if len(items) < INDEX_DIVIDEND_TOP_N:
-            board['reasons'].append(f'有效候选不足10只，实际{len(items)}只，不凑数')
+            board['reasons'].append(f'长期分红合格候选不足10只，实际{len(items)}只，不凑数')
         boards.append(board)
     return boards
 
@@ -7949,23 +8030,27 @@ def _index_dividend_base(trade_date, data, member_cache=None, records=None,
     opened = [x for x in boards if x['open']]
     items = [item for board in boards for item in board['items']]
     return {
-        'version': 116, 'tradeDate': effective, 'trade_date': effective,
+        'version': 117, 'tradeDate': effective, 'trade_date': effective,
         'visible': bool(opened), 'triggeredCount': len(opened),
         'triggeredIndices': [x['indexName'] for x in opened],
         'count': len(items), 'poolSize': sum(x['coverage']['memberCount'] for x in boards),
         'items': items, 'indexBoards': boards, 'requestedCountPerIndex': INDEX_DIVIDEND_TOP_N,
-        'source': 'RSI6：既有六宽基同批行情与Wilder口径；成分：Tushare index_weight；股息率：Tushare daily_basic.dv_ttm',
-        'rankingMethod': '逐指数独立严格RSI6<20开门；各榜只取本指数成分正dv_ttm原始值降序前10，代码升序破并列',
+        'source': ('RSI6：既有六宽基同批行情与Wilder口径；成分：Tushare index_weight；'
+                   '股息率：Tushare daily_basic.dv_ttm；连续性：Tushare dividend已实施现金分红'),
+        'rankingMethod': ('逐指数独立严格RSI6<20开门；先要求近5个完整会计年度连续已实施现金分红，'
+                          '再将本指数成分正dv_ttm按原始值降序取前10，代码升序破并列'),
         'reasons': ([f'{len(opened)}个宽基独立触发；只打开对应指数榜'] if opened else
                     ['六宽基各自均未严格满足新鲜当周动态RSI6<20；清空全部旧高股息项']),
-        'note': ('20整不触发，其他指数触发不打开本指数榜。缺失/非数值/非正股息率不入选、不补0；不足10只显示实际数量。'
+        'note': ('20整不触发，其他指数触发不打开本指数榜。缺失/非数值/非正股息率不入选、不补0。'
+                 '最近5个完整会计年度每年至少一笔已实施现金分红才可入选；同年年度/季度分红合并计1年，'
+                 '预案不算实施，历史缺失、近5年断档、仅近一两年或几个季度突击分红均剔除。'
                  '无VCP/杯柄/平台/底部形态、价格位置、估值历史分位、阶段缩量、均线、市值、资金流或排雷门；'
                  '不做全市场混排或行业/概念分组。成分缓存快照日逐指数披露，历史成分未知时不伪造；TTM股息率非预测，高股息不等于安全或买点。'),
     }
 
 
 def build_index_dividend_watch(pro, trade_date, data):
-    """高股息唯一生产入口；失败/陈旧清旧，0步窗口及超跌估值模块不参与。"""
+    """高股息唯一生产入口；先核验连续分红，失败/陈旧清旧，0步窗口不参与。"""
     effective = _effective_batch_trade_date(trade_date, data)
     base = _index_dividend_base(effective, data)
     data['dividendWatch'] = base
@@ -7990,23 +8075,27 @@ def build_index_dividend_watch(pro, trade_date, data):
         date = '' if raw_date is None or pd.isna(raw_date) else str(raw_date).replace('-', '')
         if date:
             snapshot_dates.add(date)
-        try:
-            raw_dv = row.get('dv_ttm')
-            dv = None if raw_dv is None or pd.isna(raw_dv) else float(raw_dv)
-            if dv is not None and (not pd.notna(dv) or dv in (float('inf'), float('-inf'))):
-                dv = None
-        except (TypeError, ValueError):
-            dv = None
         if code:
-            records[code] = {'tradeDate': date, 'dvTtm': dv}
+            records[code] = {'tradeDate': date, 'dvTtm': _dividend_record_yield({'dvTtm': row.get('dv_ttm')})}
     if snapshot_dates != {effective}:
         actual = '、'.join(sorted(snapshot_dates)) or '缺失'
         data['dividendWatch'] = _index_dividend_base(
             effective, data, mc, records, 'stale',
             f'股息率快照日期{actual}不等于本批有效日{effective}')
         return
+
+    opened_codes = [x['indexCode'] for x in _index_dividend_boards(
+        data.get('broadObservation'), mc, {}, effective, 'missing') if x['open']]
+    history_codes = set()
+    for index_code in opened_codes:
+        for code in (mc.get('members') or {}).get(index_code) or []:
+            value = _dividend_record_yield(records.get(code))
+            if value is not None and value > 0:
+                history_codes.add(code)
+    _, history_errors = ensure_dividend_histories(pro, effective, mc, history_codes)
     data['dividendWatch'] = _index_dividend_base(effective, data, mc, records)
     print(f'  indexDividendWatch: {data["dividendWatch"]["triggeredCount"]}个独立触发，'
+          f'历史候选{len(history_codes)}只，历史接口异常{len(history_errors)}只，'
           f'各榜合计展示{data["dividendWatch"]["count"]}只（{effective}）')
 
 
@@ -8017,10 +8106,10 @@ def _index_dividend_summary(data):
         return ''
     parts = []
     for board in boards:
-        leaders = '、'.join(f"{x['name']}{x['dvTtm']}%" for x in board['items'][:3]) or '暂无有效正股息率项'
+        leaders = '、'.join(f"{x['name']}{x['dvTtm']}%" for x in board['items'][:3]) or '暂无连续5年分红合格项'
         parts.append(f"{board['indexName']}周RSI6={board['weeklyRsi6']}（{board['asOf'] or '日期缺失'}）"
                      f"实际{board['count']}只：{leaders}")
-    return '逐指数高股息防御（严格RSI6<20）｜' + '｜'.join(parts) + '；高股息≠安全/买点'
+    return '逐指数高股息防御（严格RSI6<20＋连续5年已实施现金分红）｜' + '｜'.join(parts) + '；高股息≠安全/买点'
 
 
 # 任务108：RSI6进入20以下区域后，行业/概念按自身历史估值分位从低到高展示。

@@ -359,6 +359,12 @@ export interface IndexDividendItem {
   dvTtm: number;
   tradeDate: string;
   source: string;
+  dividendYears: number[];
+  dividendYearCount: number;
+  dividendHistoryLabel: string;
+  dividendHistoryReason: string;
+  dividendHistoryDate: string;
+  dividendHistorySource: string;
 }
 
 export interface IndexDividendBoard {
@@ -390,6 +396,10 @@ export interface IndexDividendBoard {
     validDividendCount: number;
     missingDividendCount: number;
     nonPositiveDividendCount: number;
+    longTermDividendCount: number;
+    shortDividendHistoryCount: number;
+    missingDividendHistoryCount: number;
+    requiredDividendYears: number;
     dividendCoveragePct: number | null;
     dividendSource: string;
     missingPolicy: string;
@@ -967,7 +977,7 @@ export interface FundData {
     }>;
   };
   dividendWatch?: {
-    version: 116;
+    version: 117;
     tradeDate: string;
     trade_date: string;
     visible: boolean;

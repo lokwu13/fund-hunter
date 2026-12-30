@@ -313,7 +313,7 @@ export default function SectorHeatmap({ detailed = false }: SectorHeatmapProps) 
                 </Badge>
               </div>
               <CardDescription className="text-[10px] leading-relaxed">
-                仅指数自身新鲜当周动态Wilder RSI6&lt;20打开对应榜，20整不触发；其他宽基触发不打开本榜。只取本指数成分正TTM股息率原始值严格降序前10，代码升序破并列。
+                仅指数自身新鲜当周动态Wilder RSI6&lt;20打开对应榜，20整不触发。先要求近5个完整会计年度连续已实施现金分红，同年多次合并、预案不算、历史缺失不放行，再按本指数成分正TTM股息率原始值降序取前10。
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -325,22 +325,23 @@ export default function SectorHeatmap({ detailed = false }: SectorHeatmapProps) 
                     <Badge variant="outline" className="text-[9px] border-cyan-200 text-cyan-700">asOf {board.asOf || '缺失'} · {board.status}</Badge>
                   </div>
                   <p className="mt-1 text-[10px] text-slate-600">
-                    成分{board.coverage.memberCount}只 · 成分快照{board.coverage.membershipAsOf || '日期未知'} · 有效正股息率{board.coverage.validDividendCount}只 · 快照/股息缺失{board.coverage.missingDividendCount}只 · 零/负{board.coverage.nonPositiveDividendCount}只 · 覆盖率{board.coverage.dividendCoveragePct ?? '—'}%
+                    成分{board.coverage.memberCount}只 · 正股息率{board.coverage.validDividendCount}只 · 连续5年分红{board.coverage.longTermDividendCount}只 · 断档/不足{board.coverage.shortDividendHistoryCount}只 · 历史缺失{board.coverage.missingDividendHistoryCount}只
                   </p>
                   <p className="text-[9px] text-slate-500">{board.coverage.membershipSource}；{board.coverage.dividendSource}；{board.coverage.missingPolicy}</p>
                   <div className="mt-1 text-[10px] text-slate-600">{board.reasons.map((reason, i) => <p key={i}>{reason}</p>)}</div>
                   {board.items.length > 0 && (
                     <div className="mt-2 overflow-x-auto rounded-md bg-white">
-                      <Table className="min-w-[560px]">
+                      <Table className="min-w-[720px]">
                         <TableHeader><TableRow className="bg-slate-50">
                           <TableHead className="text-xs">排名</TableHead><TableHead className="text-xs">代码 / 名称</TableHead>
-                          <TableHead className="text-xs text-right">股息率TTM</TableHead><TableHead className="text-xs">数据asOf</TableHead>
+                          <TableHead className="text-xs text-right">股息率TTM</TableHead><TableHead className="text-xs">连续分红证据</TableHead><TableHead className="text-xs">数据asOf</TableHead>
                         </TableRow></TableHeader>
                         <TableBody>{board.items.map((r) => (
                           <TableRow key={r.code}>
                             <TableCell className="text-xs font-bold text-cyan-800">#{r.rank}</TableCell>
                             <TableCell><span className="text-xs font-semibold text-slate-800">{r.name}</span><span className="ml-2 text-[10px] text-slate-400">{r.code}</span></TableCell>
                             <TableCell className="text-xs text-right font-bold text-cyan-700">{r.dvTtm}%</TableCell>
+                            <TableCell className="text-xs font-medium text-emerald-700" title={r.dividendHistoryReason}>{r.dividendHistoryLabel}</TableCell>
                             <TableCell className="text-xs text-slate-600">{r.tradeDate}</TableCell>
                           </TableRow>
                         ))}</TableBody>

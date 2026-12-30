@@ -660,14 +660,14 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                             )}
                             <details open={dw?.visible ? true : undefined} className={`rounded-lg border px-2 py-1.5 ${dw?.visible ? 'border-cyan-300 bg-cyan-50' : 'border-slate-200 bg-slate-50/70'}`}>
                               <summary className={`cursor-pointer text-[10px] font-semibold ${dw?.visible ? 'text-cyan-800' : 'text-slate-600'}`}>
-                                高股息防御 {dw?.visible ? `${dw.triggeredCount}个指数独立触发` : '未展示'}（自身周RSI6严格&lt;20 · 20整不触发）
+                                高股息防御 {dw?.visible ? `${dw.triggeredCount}个指数独立触发` : '未展示'}（自身周RSI6严格&lt;20 · 连续5年已实施现金分红）
                               </summary>
-                              <p className="mt-1 text-[9px] text-slate-500">每榜仅本指数成分正TTM股息率降序前10；缺失/非正值不入榜，不足10只显示实际数量；无形态、位置、估值、缩量、均线或资金流门。</p>
+                              <p className="mt-1 text-[9px] text-slate-500">先剔除近5年断档、仅短期突击分红及历史缺失者，再按本指数成分正TTM股息率降序取前10；同年多次分红合并，预案不算。</p>
                               <div className="mt-1 grid gap-1.5">
                                 {dividendBoards.map((board) => (
                                   <div key={board.indexCode} className="rounded border border-cyan-200 bg-white/70 px-2 py-1">
                                     <p className="text-[10px] font-semibold text-cyan-800">{board.indexName} · 周RSI6 {board.weeklyRsi6 ?? '—'} · asOf {board.asOf || '缺失'} · 实际{board.count}只</p>
-                                    <p className="text-[9px] text-slate-500">成分{board.coverage.memberCount}只（快照{board.coverage.membershipAsOf || '日期未知'}）· 正股息率{board.coverage.validDividendCount} · 缺失{board.coverage.missingDividendCount} · 零/负{board.coverage.nonPositiveDividendCount}</p>
+                                    <p className="text-[9px] text-slate-500">正股息率{board.coverage.validDividendCount} · 连续5年{board.coverage.longTermDividendCount} · 断档/不足{board.coverage.shortDividendHistoryCount} · 历史缺失{board.coverage.missingDividendHistoryCount}</p>
                                     <div className="mt-1 grid gap-1">
                                       {board.items.map((r) => (
                                         <div key={r.code} className="flex items-center gap-x-2 gap-y-1 flex-wrap rounded bg-white/80 px-2 py-1">
@@ -675,6 +675,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                           <span className="text-xs font-semibold text-slate-800">{r.name}</span>
                                           <span className="text-[10px] text-slate-400">{r.code}</span>
                                           <span className="text-[11px] font-semibold text-cyan-700">TTM股息率{r.dvTtm}%</span>
+                                          <span className="text-[10px] font-medium text-emerald-700" title={r.dividendHistoryReason}>{r.dividendHistoryLabel}</span>
                                           <span className="text-[10px] text-slate-500">{r.tradeDate}</span>
                                         </div>
                                       ))}
