@@ -2169,10 +2169,58 @@ def _window_liquidity(data):
             'rule': '中国10Y、DR007、美国10Y分别只修正-5/0/+5分；数据距本批超过10天或缺失即0分。'}
 
 
+def _weekly_reference_snapshot(rows, dynamic_rsi6=None):
+    """周BOLL99、动态周RSI6与周MA20/50/150/200；只生成参考证据，不决定开窗。"""
+    bars = _osc_weekly_bars(rows or [])
+    if not bars:
+        return {'available': False, 'summary': '同指数周线行情缺失，仅作参考'}
+    closes = [b[3] for b in bars]
+    result = {
+        'available': True, 'tradeDate': bars[-1][2], 'weeklyClose': closes[-1],
+        'weeklyRsi6': dynamic_rsi6 if _window_number(dynamic_rsi6) else None,
+        'rsi6Oversold': bool(_window_number(dynamic_rsi6) and dynamic_rsi6 <= 20),
+        'weeklyDistLower': None, 'weeklyBelowLower': None,
+        'ma20': None, 'ma50': None, 'ma150': None, 'ma200': None, 'weeklyMaBull': None,
+    }
+    if len(closes) >= 99:
+        _, _, lower = _boll_series(closes, 99, 2.0)
+        if lower[-1]:
+            result['weeklyDistLower'] = round((closes[-1] / lower[-1] - 1) * 100, 1)
+            result['weeklyBelowLower'] = bool(closes[-1] < lower[-1])
+    for n in (20, 50, 150, 200):
+        if len(closes) >= n:
+            result[f'ma{n}'] = round(sum(closes[-n:]) / n, 3)
+    mas = [result[f'ma{n}'] for n in (20, 50, 150, 200)]
+    if all(_window_number(x) for x in mas):
+        result['weeklyMaBull'] = bool(mas[0] > mas[1] > mas[2] > mas[3])
+    rsi_text = (f"周RSI6 {result['weeklyRsi6']:.1f}{'≤20' if result['rsi6Oversold'] else ''}"
+                if result['weeklyRsi6'] is not None else '周RSI6缺失')
+    boll_text = (f"周BOLL99距下轨{result['weeklyDistLower']:+.1f}%"
+                 if result['weeklyDistLower'] is not None else '周BOLL99样本不足')
+    ma_text = ('周MA20>50>150>200' if result['weeklyMaBull'] is True
+               else '周MA20/50/150/200未多头' if result['weeklyMaBull'] is False
+               else '周MA长样本不足')
+    result['summary'] = f'{rsi_text} · {boll_text} · {ma_text}（仅参考，不决定开窗）'
+    return result
+
+
+def _build_broad_weekly_reference(data):
+    cache = _load_json_cache(BROAD_IDX_CACHE_PATH, {})
+    observations = {x.get('indexCode'): x for x in (data.get('broadObservation') or {}).get('items') or []}
+    items = []
+    for code, name in OBSERVATION_INDICES:
+        value = observations.get(code) or {}
+        snapshot = _weekly_reference_snapshot(cache.get(code) or [], value.get('dynamicWeeklyRsi6'))
+        items.append({'indexCode': code, 'indexName': name, **snapshot})
+    return {'items': items,
+            'note': '周BOLL99、动态周RSI6（20区域）和周MA20/50/150/200仅作技术参考；不独立开窗、不加减估值分。'}
+
+
 def _broad_index_windows(data):
-    """每个宽基独立回答开窗/暂不开窗：五年估值中枢为主，流动性为辅。"""
+    """逐宽基回答开窗/暂不开窗：估值结合债市与流动性为主，周线技术只参考。"""
     liquidity = _window_liquidity(data)
     observations = {x.get('indexCode'): x for x in (data.get('broadObservation') or {}).get('items') or []}
+    references = {x.get('indexCode'): x for x in (data.get('broadWeeklyReference') or {}).get('items') or []}
     rows = []
     for code, name in OBSERVATION_INDICES:
         value = observations.get(code) or {}
@@ -2185,9 +2233,14 @@ def _broad_index_windows(data):
         reason = (f"{value.get('windowReason') or '估值样本不足'}；{liquidity['summary']}；"
                   f"最终{score:.0f}分，{'开窗' if decision == 'open' else '暂不开窗'}" if eligible
                   else value.get('windowReason') or '估值数据缺失，暂不开窗')
+        technical_reference = references.get(code) or {'available': False, 'summary': '同指数周线技术参考缺失'}
+        reason += '；技术仅参考：' + (technical_reference.get('summary') or '缺失')
         rows.append({
             'indexCode': code, 'indexName': name, 'decision': decision,
             'reference': '开窗' if decision == 'open' else '暂不开窗',
+            'openBasis': 'valuation_center' if decision == 'open' else None,
+            'windowType': '估值窗' if decision == 'open' else None,
+            'technicalReference': technical_reference,
             'score': score, 'baseScore': base, 'liquidityAdjustment': liquidity['total'] if eligible else None,
             'z': z, 'zone': zone, 'peZ': value.get('peZ5y'), 'pbZ': value.get('pbZ5y'),
             'peTtm': value.get('peTtm'), 'pb': value.get('pb'),
@@ -2198,25 +2251,26 @@ def _broad_index_windows(data):
             'valuationDate': value.get('valuationDate'), 'reason': reason,
         })
     open_indices = [x['indexName'] for x in rows if x['decision'] == 'open']
-    summary = ('局部开窗：' + '、'.join(open_indices) + '；其余暂不开窗' if open_indices
-               else '全部暂不开窗：六宽基均未达到估值与流动性组合门槛')
+    summary = ('局部开窗：' + '、'.join(f'{x}（估值窗）' for x in open_indices) + '；其余暂不开窗' if open_indices
+               else '全部暂不开窗：六宽基均未达到估值与债市、流动性组合门槛')
     return {'items': rows, 'openCount': len(open_indices), 'openIndices': open_indices,
             'summary': summary, 'liquidity': liquidity, 'openScore': WINDOW_OPEN_SCORE,
-            'rule': (f'近{WINDOW_VALUATION_YEARS}年PE/PB各自均值±2σ，综合Z换算主分=50-25×Z；'
-                     f'三项流动性合计±15分，最终≥{WINDOW_OPEN_SCORE:.0f}分为开窗。'
+            'rule': (f'主结论：近{WINDOW_VALUATION_YEARS}年PE/PB各自均值±2σ，综合Z换算主分=50-25×Z；'
+                     f'债市、国内与海外流动性合计±15分，最终≥{WINDOW_OPEN_SCORE:.0f}分开窗。'
+                     '周BOLL99、周RSI6的20区域、周MA20/50/150/200仅作技术参考，不独立开窗、不否决主结论。'
                      f'中证A500按实际历史至少{WINDOW_VALUATION_A500_MIN_YEARS}年/{WINDOW_VALUATION_A500_MIN_OBS}个有效日，'
                      f'其他宽基至少{WINDOW_VALUATION_MIN_YEARS}年/{WINDOW_VALUATION_MIN_OBS}个有效日；陈旧或缺失均暂不开窗。')}
 
 
 def build_long_window(data):
-    """第0步逐宽基输出估值中枢开窗参考；RSI6极端临时窗仍独立。"""
+    """第0步以估值+债市/流动性决定开窗；全部技术信号只作参考。"""
     previous_window = dict(data.get('longWindow') or {})
     margin = ((data.get('bondData') or {}).get('marginTrading') or {})
     temp, verdict = margin.get('temp') or '', margin.get('verdict') or ''
+    data['broadWeeklyReference'] = _build_broad_weekly_reference(data)
     matrix = _broad_index_windows(data)
     standard_window = 'open' if matrix['openCount'] else 'closed'
     open_basis = 'valuation_center' if matrix['openCount'] else ''
-    w = standard_window
 
     osc = data.get('broadOsc') or {}
     sell_alerts = osc.get('sellAlerts') or []
@@ -2224,35 +2278,34 @@ def build_long_window(data):
     rebound_watch = osc.get('reboundWatch') or []
     osc_note = ''
     if sell_alerts:
-        osc_note = '强硬减仓警报（独立技术信号）：' + '、'.join(sell_alerts)
+        osc_note = '强硬减仓技术风险参考：' + '、'.join(sell_alerts)
     elif buy_windows:
-        osc_note = '完整抄底（独立技术信号）：' + '、'.join(buy_windows)
+        osc_note = '完整抄底技术参考（不独立开窗）：' + '、'.join(buy_windows)
     if rebound_watch:
-        osc_note = (osc_note + '；' if osc_note else '') + '超跌反弹观察：' + '、'.join(rebound_watch)
+        osc_note = (osc_note + '；' if osc_note else '') + '超跌反弹技术参考（不独立开窗）：' + '、'.join(rebound_watch)
 
     current_date = (osc.get('trade_date') or (data.get('sectorFlows') or {}).get('trade_date') or '').replace('-', '')
     idx_cache = _load_json_cache(BROAD_IDX_CACHE_PATH, {})
     trading_days = sorted({r[0] for rows in idx_cache.values() for r in rows
                            if r and r[0] <= current_date})
     observation = dict(data.get('broadObservation') or {})
-    extreme = _extreme_rebound_decision(observation, current_date, previous_window, trading_days)
-    observation_active = bool(extreme['active'])
-    oversold_watch = {**observation, 'effectiveActive': observation_active, 'blockedBy': []}
-    if extreme['active']:
-        w = 'open'
+    raw_extreme = _extreme_rebound_decision(observation, current_date, previous_window, trading_days)
+    technical_extreme_active = bool(raw_extreme['active'])
+    extreme = {**raw_extreme, 'active': False, 'qualified': technical_extreme_active,
+               'referenceOnly': True, 'startedDate': None, 'remainingDays': 0,
+               'reason': ('当周动态RSI6进入20以下区域，仅作技术参考，不独立开窗'
+                          if technical_extreme_active else raw_extreme['reason'])}
+    oversold_watch = {**observation, 'effectiveActive': False,
+                      'blockedBy': ['技术信号仅参考，主窗由估值+债市/流动性决定'] if technical_extreme_active else []}
+    if technical_extreme_active or raw_extreme['pendingConfirmation'] or raw_extreme['expired']:
         osc_note = (osc_note + '；' if osc_note else '') + '⚡' + extreme['reason']
-    elif extreme['pendingConfirmation'] or extreme['expired']:
-        osc_note = (osc_note + '；' if osc_note else '') + extreme['reason']
 
     reason_parts = [matrix['summary'], matrix['liquidity']['summary']]
     if osc_note:
         reason_parts.append(osc_note)
-    if extreme['active']:
-        reason_parts.append('RSI6极端临时窗独立覆盖，不解释为趋势反转确认')
     data['longWindow'] = {
-        'window': w, 'standardWindow': standard_window,
-        'windowType': 'extreme_rebound' if extreme['active'] else 'standard',
-        'temporary': bool(extreme['active']), 'standardOpenBasis': open_basis or None,
+        'window': standard_window, 'standardWindow': standard_window,
+        'windowType': 'standard', 'temporary': False, 'standardOpenBasis': open_basis or None,
         'temp': temp, 'verdict': verdict,
         'indexWindows': matrix,
         'bondY10_1m': (((data.get('bondData') or {}).get('stats') or {}).get('1m_change') or {}).get('y10'),
@@ -2261,14 +2314,14 @@ def build_long_window(data):
         'oscReboundWatch': rebound_watch, 'oscNote': osc_note,
         'extremeEvidence': extreme['extremeEvidence'], 'triggerIndices': extreme['triggerIndices'],
         'triggerDetails': extreme['triggerDetails'],
-        'startedDate': extreme['startedDate'], 'remainingDays': extreme['remainingDays'],
+        'startedDate': None, 'remainingDays': 0,
         'extremeRebound': extreme, 'oversoldValuationWatch': oversold_watch,
         'reason': '；'.join(reason_parts),
-        'note': (matrix['rule'] + ' RSI6极端临时窗保持独立，不改变各指数估值主结论。'
-                 '技术形态仍在第1步展示，不再与估值窗混算。所有信号仅供研究，非投资建议。'),
+        'note': (matrix['rule'] + ' 周RSI6的20区域也不再强制打开临时窗，只保留触发证据供参考。'
+                 '周BOLL99和周MA20/50/150/200同样不独立开窗。所有信号仅供研究，非投资建议。'),
     }
     apply_futures_spot_water(data)
-    print(f"  longWindow: {w}（standard={standard_window}；{matrix['summary']}；"
+    print(f"  longWindow: {standard_window}（standard={standard_window}；{matrix['summary']}；"
           f"{matrix['liquidity']['summary']}；{extreme['reason']}）")
 
 

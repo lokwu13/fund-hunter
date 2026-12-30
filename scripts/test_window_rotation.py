@@ -68,12 +68,84 @@ class LongWindowRegressionTests(unittest.TestCase):
             },
         }
 
+    @staticmethod
+    def add_reference(data, code, name, rsi6=18.0, dist_lower=-2.0, weekly_ma_bull=True):
+        data.setdefault('broadWeeklyReference', {'items': []})['items'].append({
+            'indexCode': code, 'indexName': name, 'available': True,
+            'weeklyRsi6': rsi6, 'rsi6Oversold': rsi6 <= 20,
+            'weeklyDistLower': dist_lower, 'weeklyMaBull': weekly_ma_bull,
+            'ma20': 110.0, 'ma50': 105.0, 'ma150': 100.0, 'ma200': 95.0,
+            'summary': f'周RSI6 {rsi6} · 周BOLL99距下轨{dist_lower:+.1f}% · 仅参考，不决定开窗',
+        })
+
     def build(self, data, extreme=quiet_extreme):
         with patch.object(ud, '_load_json_cache', return_value={}), \
+                patch.object(ud, '_build_broad_weekly_reference',
+                             side_effect=lambda d: d.get('broadWeeklyReference') or {'items': []}), \
                 patch.object(ud, '_extreme_rebound_decision', side_effect=extreme), \
                 patch.object(ud, 'apply_futures_spot_water', lambda _data: None):
             ud.build_long_window(data)
         return data['longWindow']
+
+    def test_oversold_reference_does_not_open_or_change_main_score(self):
+        data = self.make_data({'000300.SH': {'base': 46.0, 'z': 0.17}},
+                              bond_change=12, dr007=1.50, us_change=12)
+        self.add_reference(data, '000300.SH', '沪深300')
+        result = self.build(data)
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
+        self.assertEqual(row['decision'], 'closed')
+        self.assertIsNone(row['openBasis'])
+        self.assertIsNone(row['windowType'])
+        self.assertEqual(row['score'], 31.0)
+        self.assertTrue(row['technicalReference']['rsi6Oversold'])
+        self.assertIn('仅参考', row['technicalReference']['summary'])
+        self.assertEqual(result['indexWindows']['openCount'], 0)
+        self.assertIsNone(result['standardOpenBasis'])
+
+    def test_technical_reference_does_not_close_valuation_window(self):
+        data = self.make_data({'000300.SH': {'base': 80.0, 'z': -1.2}})
+        self.add_reference(data, '000300.SH', '沪深300')
+        result = self.build(data)
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
+        self.assertEqual(row['decision'], 'open')
+        self.assertEqual(row['openBasis'], 'valuation_center')
+        self.assertEqual(row['windowType'], '估值窗')
+        self.assertEqual(result['standardOpenBasis'], 'valuation_center')
+
+    def test_technical_reference_does_not_fabricate_missing_valuation_score(self):
+        data = self.make_data({'000300.SH': {'eligible': False, 'years': 2.3}})
+        self.add_reference(data, '000300.SH', '沪深300')
+        result = self.build(data)
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
+        self.assertEqual(row['decision'], 'closed')
+        self.assertIsNone(row['score'])
+        self.assertIsNone(row['baseScore'])
+
+    def test_chinext_reference_never_maps_to_chinext50_by_proxy(self):
+        data = self.make_data()
+        self.add_reference(data, '399006.SZ', '创业板指')
+        result = self.build(data)
+        self.assertEqual(result['indexWindows']['openCount'], 0)
+        chinext50 = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '399673.SZ')
+        self.assertEqual(chinext50['decision'], 'closed')
+        self.assertFalse(chinext50['technicalReference']['available'])
+
+    def test_weekly_snapshot_computes_requested_indicators_as_reference_only(self):
+        end = datetime(2026, 12, 29)
+        rows = []
+        for i in range(240):
+            date = (end - timedelta(days=7 * (239 - i))).strftime('%Y%m%d')
+            close = 80.0 + i
+            rows.append([date, close, close + 1, close - 1, 1000 + i])
+        result = ud._weekly_reference_snapshot(rows, dynamic_rsi6=18.2)
+        self.assertTrue(result['available'])
+        self.assertTrue(result['rsi6Oversold'])
+        self.assertIsNotNone(result['weeklyDistLower'])
+        self.assertGreater(result['ma20'], result['ma50'])
+        self.assertGreater(result['ma50'], result['ma150'])
+        self.assertGreater(result['ma150'], result['ma200'])
+        self.assertTrue(result['weeklyMaBull'])
+        self.assertIn('仅参考，不决定开窗', result['summary'])
 
     def test_neutral_center_means_all_indices_temporarily_closed(self):
         result = self.build(self.make_data())
@@ -190,12 +262,17 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertFalse(result['windowEligible'])
         self.assertIn('不足2年', result['windowReason'])
 
-    def test_extreme_rsi_does_not_change_valuation_matrix(self):
+    def test_rsi6_twenty_zone_is_reference_only_and_does_not_open_window(self):
         def active_extreme(*_args, **_kwargs):
-            return {**quiet_extreme(), 'active': True, 'reason': '测试：RSI6极端临时窗'}
+            return {**quiet_extreme(), 'active': True, 'reason': '测试：RSI6进入20区域'}
         result = self.build(self.make_data(), extreme=active_extreme)
         self.assertEqual(result['standardWindow'], 'closed')
-        self.assertEqual(result['window'], 'open')
+        self.assertEqual(result['window'], 'closed')
+        self.assertEqual(result['windowType'], 'standard')
+        self.assertFalse(result['temporary'])
+        self.assertFalse(result['extremeRebound']['active'])
+        self.assertTrue(result['extremeRebound']['qualified'])
+        self.assertTrue(result['extremeRebound']['referenceOnly'])
         self.assertEqual(result['indexWindows']['openCount'], 0)
         self.assertTrue(all(x['decision'] == 'closed' for x in result['indexWindows']['items']))
 

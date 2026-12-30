@@ -1386,6 +1386,14 @@ export interface FundData {
       };
       items: Array<{
         indexCode: string; indexName: string; decision: 'open' | 'closed'; reference: string;
+        openBasis?: 'valuation_center' | null; windowType?: '估值窗' | null;
+        technicalReference?: {
+          available: boolean; tradeDate?: string; weeklyClose?: number; summary?: string;
+          weeklyRsi6?: number | null; rsi6Oversold?: boolean;
+          weeklyDistLower?: number | null; weeklyBelowLower?: boolean | null;
+          ma20?: number | null; ma50?: number | null; ma150?: number | null; ma200?: number | null;
+          weeklyMaBull?: boolean | null;
+        };
         score: number | null; baseScore: number | null; liquidityAdjustment: number | null;
         z: number | null; zone: string; peZ: number | null; pbZ: number | null;
         peTtm: number | null; pb: number | null;

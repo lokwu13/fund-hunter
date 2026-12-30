@@ -76,46 +76,38 @@ function windowConclusion(data: any) {
   const observation = data.broadObservation;
   const windowLabel = lw.indexWindows?.summary
     ? lw.indexWindows.summary
-    : lw.windowType === 'extreme_rebound'
-      ? '开窗·RSI6极端修复临时窗（非反转确认）'
-      : lw.window === 'open' ? '开窗' : '全部暂不开窗';
-  const water = [
-    lw.temp ? `水温${lw.temp}` : '',
-    lw.verdict ? String(lw.verdict).replace(/[（）]/g, '') : '',
-    typeof lw.bondY10_1m === 'number' ? `10Y ${lw.bondY10_1m >= 0 ? '+' : ''}${lw.bondY10_1m}bp` : '',
-  ].filter(Boolean).join('·');
+    : lw.window === 'open' ? '开窗' : '全部暂不开窗';
   const osc = data.broadOsc || {};
   const items = osc.items || [];
   const signals: string[] = [];
   if ((osc.sellAlerts || []).length > 0) {
-    signals.push(`强硬减仓：${osc.sellAlerts.join('、')}`);
+    signals.push(`技术风险参考：${osc.sellAlerts.join('、')}`);
   } else {
     const topRisks = items.filter((r: any) => r.state === '顶部风险');
-    if (topRisks.length > 0) {
-      signals.push(`顶部风险：${topRisks.map((r: any) => r.indexName).join('、')}（标准门风险，不否决RSI6新门）`);
-    }
-    if ((osc.buyWindows || []).length > 0) signals.push(`完整抄底窗口：${osc.buyWindows.join('、')}`);
-    if ((osc.reboundWatch || []).length > 0) signals.push(`反弹观察：${osc.reboundWatch.join('、')}（不升档）`);
-    const oversold = items.filter((r: any) => String(r.state).includes('超卖观察'));
+    if (topRisks.length > 0) signals.push(`顶部风险参考：${topRisks.map((r: any) => r.indexName).join('、')}`);
+    if ((osc.buyWindows || []).length > 0) signals.push(`完整抄底技术参考：${osc.buyWindows.join('、')}（不独立开窗）`);
+    if ((osc.reboundWatch || []).length > 0) signals.push(`超跌反弹技术参考：${osc.reboundWatch.join('、')}（不独立开窗）`);
+    const oversold = items.filter((r: any) => r.state === '超卖观察');
     if (oversold.length > 0) {
       const rsis = oversold.map((r: any) => r.rsi ?? '—').join('/');
-      signals.push(`${oversold.map((r: any) => r.indexName).join('、')}超卖观察（RSI${rsis}，${oversoldWait(oversold)}）`);
+      signals.push(`超卖技术参考：${oversold.map((r: any) => r.indexName).join('、')}（RSI${rsis}，${oversoldWait(oversold)}；不独立开窗）`);
     }
   }
   if (observation) {
     const triggers = (observation.qualifiedIndices || []).join('、') || '无';
-    signals.push(`RSI6极端临时窗${observation.qualifiedCount}只：${triggers}（独立信号，不改估值主结论）`);
+    signals.push(`周RSI6的20区域参考${observation.qualifiedCount}只：${triggers}（不独立开窗）`);
   }
   const valueDirections = oversoldValueDirectionsText(data);
   if (valueDirections) signals.push(valueDirections);
   const dividendDefense = dividendDefenseText(data);
   if (dividendDefense) signals.push(dividendDefense);
-  if (signals.length === 0) signals.push('宽基无超买超卖触发');
-  const bulls = items.filter((r: any) => r.weeklyMaBull).map((r: any) => r.indexName);
-  const ma = items.length > 0
-    ? bulls.length === items.length ? '周线MA全多头' : bulls.length > 0 ? `周MA多头：${bulls.join('、')}` : '周线MA未多头'
+  if (signals.length === 0) signals.push('宽基无技术参考触发');
+  const references = (lw.indexWindows?.items || []).map((r: any) => r.technicalReference).filter((r: any) => r?.available);
+  const bulls = references.filter((r: any) => r.weeklyMaBull).map((r: any) => r.indexName);
+  const ma = references.length > 0
+    ? `周MA20/50/150/200多头参考：${bulls.length > 0 ? bulls.join('、') : '无'}`
     : '';
-  return [windowLabel, water, ...signals, ma].filter(Boolean).join('｜');
+  return [windowLabel, ...signals, ma].filter(Boolean).join('｜');
 }
 
 function broadConclusion(data: any, step: any) {
@@ -131,9 +123,9 @@ function broadConclusion(data: any, step: any) {
     const code = String(r.etfCode || '').split('.')[0];
     const osc = broadOscFor(data, r.indexCode);
     if (osc && osc.state !== '中性') {
-      const action = String(osc.state).includes('超卖观察') ? oversoldWait([osc])
-        : osc.state === '超跌反弹观察' ? '反弹观察·不升档'
-        : osc.state === '完整抄底窗口' ? '日线+周线已确认'
+      const action = String(osc.state).includes('超卖观察') ? `技术参考·${oversoldWait([osc])}`
+        : osc.state === '超跌反弹观察' ? '技术参考·非趋势反转'
+        : osc.state === '完整抄底窗口' ? '技术参考·日线+周线已确认'
         : osc.state;
       return `${r.indexName}${osc.state}→${code} ${action}`;
     }
@@ -164,7 +156,7 @@ function sectorConclusion(data: any, step: any) {
 }
 
 const GUIDES: Record<string, string> = {
-  window: '逐指数只给开窗/暂不开窗：近5年PE/PB均值±2σ为主，债券、国内与海外流动性各±5分；A500按实际历史满2年/400个有效日计算，其他宽基仍需4年/500个有效日，数据陈旧不硬开窗',
+  window: '逐指数直接给开窗/暂不开窗：估值结合债市、国内外流动性决定主结论；周BOLL99、周RSI6的20区域和周MA20/50/150/200只作技术参考，不独立开窗、不改变主分',
   broad: '宽基形态＋超买超卖＋ETF，只点触发项',
   sector: '核心沿用原严格门；观察层补漏但不升级共振；ETF仅用可靠映射',
   vcp: '共振资格不变；观察层展示形态与板块联动，资金按形态分级；底部反转须周线底部+完整资金+估值确认，日线瑕疵只入储备；高股息先过近5年连续已实施现金分红，再按各宽基自身周RSI6<20开榜',

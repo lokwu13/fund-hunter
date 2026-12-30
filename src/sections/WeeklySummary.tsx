@@ -299,25 +299,37 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                   <div key={r.indexCode} className="flex items-center gap-x-2 gap-y-0.5 flex-wrap rounded border border-sky-100 bg-white/80 px-2 py-1.5" title={r.reason}>
                                     <span className="text-xs font-semibold text-slate-800">{r.indexName}</span>
                                     <Badge className={`text-[10px] h-5 border-0 ${r.decision === 'open' ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'}`}>{r.reference}</Badge>
+                                    {r.decision === 'open' && r.windowType && (
+                                      <Badge className="text-[9px] h-4 border-0 bg-emerald-100 text-emerald-700">{r.windowType}</Badge>
+                                    )}
                                     {r.z != null ? (
                                       <span className="text-[10px] text-slate-600">
-                                        近{r.windowYears}年 Z {r.z >= 0 ? '+' : ''}{(r.z + Math.sign(r.z) * 1e-9).toFixed(2)}σ · {r.zone} · 主分{r.baseScore?.toFixed(0) ?? '—'} · 流动{r.liquidityAdjustment != null && r.liquidityAdjustment >= 0 ? '+' : ''}{r.liquidityAdjustment ?? '—'}
+                                        近{r.windowYears}年估值主分{r.baseScore?.toFixed(0) ?? '—'} · 最终{r.score?.toFixed(0) ?? '—'}分 · Z {r.z >= 0 ? '+' : ''}{(r.z + Math.sign(r.z) * 1e-9).toFixed(2)}σ
                                       </span>
                                     ) : (
-                                      <span className="text-[10px] text-slate-500">可得历史{r.windowYears}年 · {r.reason}</span>
+                                      <span className="text-[10px] text-slate-500">可得历史{r.windowYears}年 · 估值样本不足</span>
+                                    )}
+                                    {r.technicalReference?.available && (
+                                      <span className="block w-full text-[10px] text-sky-700">
+                                        技术参考（截至{r.technicalReference.tradeDate || '—'}）｜{r.technicalReference.summary}<br />
+                                        周MA20/50/150/200：{r.technicalReference.ma20 ?? '—'} / {r.technicalReference.ma50 ?? '—'} / {r.technicalReference.ma150 ?? '—'} / {r.technicalReference.ma200 ?? '—'}
+                                      </span>
                                     )}
                                   </div>
                                 ))}
                               </div>
-                              <p className="mt-1.5 text-[10px] font-semibold text-sky-800">{data.longWindow.indexWindows.liquidity.summary}</p>
-                              <p className="mt-0.5 text-[10px] text-slate-500">{data.longWindow.indexWindows.liquidity.items.map((x) => x.reason).join('；')}</p>
-                              <p className="mt-1 text-[10px] text-slate-400">{data.longWindow.indexWindows.rule}</p>
+                              <details className="mt-1.5 rounded border border-sky-100 bg-white/60 px-2 py-1">
+                                <summary className="cursor-pointer text-[10px] font-semibold text-sky-800">计算口径（无需阅读宏观也能直接看上方结论）</summary>
+                                <p className="mt-1 text-[10px] font-semibold text-sky-800">{data.longWindow.indexWindows.liquidity.summary}</p>
+                                <p className="mt-0.5 text-[10px] text-slate-500">{data.longWindow.indexWindows.liquidity.items.map((x) => x.reason).join('；')}</p>
+                                <p className="mt-1 text-[10px] text-slate-400">{data.longWindow.indexWindows.rule}</p>
+                              </details>
                             </>
                           )}
                           {data.broadObservation && (
                             <details className="mt-1.5 border-t border-sky-100 pt-1.5">
                               <summary className="cursor-pointer text-[10px] font-semibold text-sky-800">
-                                RSI6极端临时窗明细：{data.broadObservation.qualifiedCount}只触发 · 独立于估值主结论
+                                周RSI6的20区域技术参考：{data.broadObservation.qualifiedCount}只触发 · 不独立开窗
                               </summary>
                               <div className="mt-1 grid gap-1">
                                 {data.broadObservation.items.map((r) => (
