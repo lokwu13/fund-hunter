@@ -1906,11 +1906,21 @@ def _broad_weekly_rsi(trade_date, idx_cache=None):
 WINDOW_VALUATION_YEARS = 5
 WINDOW_VALUATION_MIN_YEARS = 4
 WINDOW_VALUATION_MIN_OBS = 500
+WINDOW_VALUATION_A500_MIN_YEARS = 2
+WINDOW_VALUATION_A500_MIN_OBS = 400
 WINDOW_OPEN_SCORE = 70.0
 
 
-def _broad_valuation_center(rows, fresh=False):
-    """近五年PE/PB各自均值±2σ；不足四年或数据陈旧时不给开窗资格。"""
+def _window_valuation_requirements(code):
+    """A500上市历史较短，按实际两年以上样本计算；其他宽基仍至少四年。"""
+    if code == '000510.SH':
+        return WINDOW_VALUATION_A500_MIN_YEARS, WINDOW_VALUATION_A500_MIN_OBS
+    return WINDOW_VALUATION_MIN_YEARS, WINDOW_VALUATION_MIN_OBS
+
+
+def _broad_valuation_center(rows, fresh=False, min_years=WINDOW_VALUATION_MIN_YEARS,
+                            min_obs=WINDOW_VALUATION_MIN_OBS):
+    """近五年PE/PB各自均值±2σ；按指数自身最低历史要求决定开窗资格。"""
     empty = {
         'windowStart': None, 'windowObservations': 0, 'windowYears': 0.0,
         'windowFullHistory': False, 'windowEligible': False,
@@ -1932,14 +1942,15 @@ def _broad_valuation_center(rows, fresh=False):
     pe_sd, pb_sd = statistics.pstdev(pe_values), statistics.pstdev(pb_values)
     pe_z = (latest[1] - pe_mean) / pe_sd if pe_sd > 0 else None
     pb_z = (latest[2] - pb_mean) / pb_sd if pb_sd > 0 else None
-    full_history = years >= WINDOW_VALUATION_MIN_YEARS and len(history) >= WINDOW_VALUATION_MIN_OBS
+    required_start = pd.Timestamp(latest[0]) - pd.DateOffset(years=min_years)
+    full_history = pd.Timestamp(history[0][0]) <= required_start and len(history) >= min_obs
     eligible = bool(fresh and full_history and pe_z is not None and pb_z is not None)
     z = (pe_z + pb_z) / 2 if eligible else None
     base_score = round(max(0.0, min(100.0, 50.0 - 25.0 * z)), 1) if z is not None else None
     if not fresh:
         reason = '估值数据陈旧，暂不开窗'
     elif not full_history:
-        reason = f'可得历史仅{years:.1f}年，不足{WINDOW_VALUATION_MIN_YEARS}年，暂不开窗'
+        reason = f'可得历史仅{years:.1f}年/{len(history)}个有效日，不足{min_years}年/{min_obs}个有效日，暂不开窗'
     elif not eligible:
         reason = 'PE/PB波动样本无效，暂不开窗'
     else:
@@ -2027,7 +2038,8 @@ def _broad_valuation_gate(pro, trade_date):
             reason = f'PE_TTM/PB自身历史（最长10年）分位={pe_pct:.1f}%/{pb_pct:.1f}%' + ('，均≤20%' if low else '，未同时≤20%')
         if error:
             reason += f'；本次更新失败，使用缓存：{error[:100]}'
-        center = _broad_valuation_center(rows, fresh)
+        min_years, min_obs = _window_valuation_requirements(code)
+        center = _broad_valuation_center(rows, fresh, min_years, min_obs)
         items.append({**base, 'peTtm': round(pe, 4), 'pb': round(pb, 4),
                       'pePct10y': round(pe_pct, 1), 'pbPct10y': round(pb_pct, 1),
                       'valuationDate': latest[0], 'observations': observations,
@@ -2036,7 +2048,8 @@ def _broad_valuation_gate(pro, trade_date):
                       **center, 'reason': reason})
     _save_json_cache(BROAD_VALUATION_PATH, {
         'source': 'Tushare index_dailybasic', 'updated': td,
-        'method': '原始缓存保留最长10年日频PE_TTM/PB；第0步按最新有效日前5年均值±2σ计算，至少4年且500个有效日',
+        'method': ('原始缓存保留最长10年日频PE_TTM/PB；第0步按最新有效日前5年均值±2σ计算；'
+                   '中证A500按实际历史至少2年且400个有效日，其他宽基至少4年且500个有效日'),
         'rows': output_rows})
     return items
 
@@ -2191,7 +2204,8 @@ def _broad_index_windows(data):
             'summary': summary, 'liquidity': liquidity, 'openScore': WINDOW_OPEN_SCORE,
             'rule': (f'近{WINDOW_VALUATION_YEARS}年PE/PB各自均值±2σ，综合Z换算主分=50-25×Z；'
                      f'三项流动性合计±15分，最终≥{WINDOW_OPEN_SCORE:.0f}分为开窗。'
-                     f'历史不足{WINDOW_VALUATION_MIN_YEARS}年、估值陈旧或缺失均暂不开窗。')}
+                     f'中证A500按实际历史至少{WINDOW_VALUATION_A500_MIN_YEARS}年/{WINDOW_VALUATION_A500_MIN_OBS}个有效日，'
+                     f'其他宽基至少{WINDOW_VALUATION_MIN_YEARS}年/{WINDOW_VALUATION_MIN_OBS}个有效日；陈旧或缺失均暂不开窗。')}
 
 
 def build_long_window(data):

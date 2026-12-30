@@ -114,13 +114,22 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertEqual(row['score'], 60.0)
         self.assertEqual(row['decision'], 'closed')
 
-    def test_short_history_is_explicitly_closed_without_fake_score(self):
-        data = self.make_data({'000510.SH': {'base': 95.0, 'z': -1.8, 'eligible': False, 'years': 2.3}})
+    def test_other_index_short_history_is_explicitly_closed_without_fake_score(self):
+        data = self.make_data({'000300.SH': {'base': 95.0, 'z': -1.8, 'eligible': False, 'years': 2.3}})
         result = self.build(data)
-        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000510.SH')
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
         self.assertEqual(row['decision'], 'closed')
         self.assertIsNone(row['score'])
         self.assertIn('不足4年', row['reason'])
+
+    def test_a500_two_year_eligible_score_participates_in_window_decision(self):
+        data = self.make_data({'000510.SH': {'base': 95.0, 'z': -1.8, 'eligible': True, 'years': 2.3}})
+        result = self.build(data)
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000510.SH')
+        self.assertEqual(row['decision'], 'open')
+        self.assertEqual(row['score'], 95.0)
+        self.assertEqual(row['windowYears'], 2.3)
+        self.assertEqual(result['indexWindows']['openIndices'], ['中证A500'])
 
     def test_stale_overseas_data_scores_zero(self):
         data = self.make_data()
@@ -154,6 +163,32 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertFalse(result['windowFullHistory'])
         self.assertFalse(result['windowEligible'])
         self.assertIn('不足4年', result['windowReason'])
+
+    def test_a500_center_accepts_actual_two_year_history(self):
+        end = datetime(2026, 12, 29)
+        rows = []
+        for i in range(500):
+            date = (end - timedelta(days=round((499 - i) * 730 / 499))).strftime('%Y%m%d')
+            rows.append([date, 9.0 if i % 2 == 0 else 11.0, 0.9 if i % 2 == 0 else 1.1])
+        rows[-1] = ['20261229', 8.0, 0.8]
+        min_years, min_obs = ud._window_valuation_requirements('000510.SH')
+        result = ud._broad_valuation_center(rows, fresh=True, min_years=min_years, min_obs=min_obs)
+        self.assertEqual(result['windowYears'], 2.0)
+        self.assertEqual(result['windowObservations'], 500)
+        self.assertTrue(result['windowFullHistory'])
+        self.assertTrue(result['windowEligible'])
+        self.assertGreater(result['valuationBaseScore'], 80)
+
+    def test_a500_center_still_rejects_less_than_two_years(self):
+        end = datetime(2026, 12, 29)
+        rows = []
+        for i in range(400):
+            date = (end - timedelta(days=round((399 - i) * 600 / 399))).strftime('%Y%m%d')
+            rows.append([date, 10 + (i % 3), 1.2 + (i % 2) * 0.1])
+        min_years, min_obs = ud._window_valuation_requirements('000510.SH')
+        result = ud._broad_valuation_center(rows, fresh=True, min_years=min_years, min_obs=min_obs)
+        self.assertFalse(result['windowEligible'])
+        self.assertIn('不足2年', result['windowReason'])
 
     def test_extreme_rsi_does_not_change_valuation_matrix(self):
         def active_extreme(*_args, **_kwargs):
