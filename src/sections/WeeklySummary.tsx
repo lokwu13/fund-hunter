@@ -326,6 +326,9 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                 <p className="mt-1 text-[10px] font-semibold text-sky-800">{data.longWindow.indexWindows.liquidity.summary}</p>
                                 <p className="mt-0.5 text-[10px] text-slate-500">{data.longWindow.indexWindows.liquidity.items.map((x) => x.reason).join('；')}</p>
                                 <p className="mt-1 text-[10px] text-slate-400">{data.longWindow.indexWindows.rule}</p>
+                                {data.longWindow.indexWindows.liquidity.dataNote && (
+                                  <p className="mt-1 text-[10px] text-amber-700">{data.longWindow.indexWindows.liquidity.dataNote}</p>
+                                )}
                               </details>
                             </>
                           )}

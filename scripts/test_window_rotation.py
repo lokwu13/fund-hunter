@@ -46,13 +46,18 @@ class LongWindowRegressionTests(unittest.TestCase):
             if overrides and item['indexCode'] in overrides:
                 values[values.index(item)] = self.valuation_item(
                     item['indexCode'], item['indexName'], **overrides[item['indexCode']])
-        us_latest = 5.0
+        # 中性样本：中债水位0、DR政策利差0、OMO空、美债趋势0、美中利差0。
+        us_latest = 3.40
         return {
             'funnel': {'trade_date': '2026-12-29'},
             'bondData': {
                 'marginTrading': {'temp': '🔴冷', 'verdict': '不支持'},
-                'stats': {'latest': {'date': '2026-12-29'}, '1m_change': {'y10': bond_change}},
-                'liquidityTools': {'updateTime': '2026-12-29', 'dr007': dr007, 'policyRate': 1.40},
+                'stats': {'latest': {'date': '2026-12-29', 'y10': 2.80}, '1m_change': {'y10': bond_change}},
+                'liquidityTools': {
+                    'updateTime': '2026-12-29', 'dr007': dr007, 'policyRate': 1.40,
+                    'dr007Date': '2026-12-29', 'policyRateDate': '2026-12-29',
+                    'policyRateValid': True, 'omoWeekly': [],
+                },
                 'us': {
                     'latest': {'date': '2026-12-29', 'y10': us_latest},
                     'history': [
@@ -111,8 +116,8 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertEqual(row['decision'], 'closed')
         self.assertIsNone(row['openBasis'])
         self.assertIsNone(row['windowType'])
-        self.assertEqual(row['score'], 41.6)
-        self.assertEqual(row['legacyScore'], 31.0)
+        self.assertEqual(row['score'], 46.6)
+        self.assertEqual(row['legacyScore'], 37.0)
         self.assertTrue(row['technicalReference']['rsi6Oversold'])
         self.assertIn('仅参考', row['technicalReference']['summary'])
         self.assertEqual(result['indexWindows']['openCount'], 0)
@@ -191,18 +196,18 @@ class LongWindowRegressionTests(unittest.TestCase):
                               bond_change=-12, dr007=1.30, us_change=-12)
         result = self.build(data)
         liquidity = result['indexWindows']['liquidity']
-        self.assertEqual([x['score'] for x in liquidity['items']], [5, 5, 5])
+        self.assertEqual([x['score'] for x in liquidity['items']], [3, 3, 3])
         row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
-        self.assertEqual(row['score'], 82.0)
+        self.assertEqual(row['score'], 77.0)
         self.assertEqual(row['decision'], 'open')
 
-    def test_adverse_liquidity_blocks_even_when_total_is_65(self):
+    def test_adverse_liquidity_blocks_even_when_total_is_70(self):
         data = self.make_data({'000300.SH': {'base': 75.0, 'z': -1.0}},
                               bond_change=12, dr007=1.50, us_change=12)
         result = self.build(data)
-        self.assertEqual(result['indexWindows']['liquidity']['total'], -15)
+        self.assertEqual(result['indexWindows']['liquidity']['total'], -9)
         row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '000300.SH')
-        self.assertEqual(row['score'], 65.0)
+        self.assertEqual(row['score'], 70.0)
         self.assertEqual(row['decision'], 'closed')
         self.assertIn('债市与流动性未达中性线', row['blockers'])
 

@@ -720,10 +720,9 @@ def fetch_bond_yields(trade_date, data):
             news.insert(0, {'date': latest['date'], 'title': title, 'source': '中债登'})
             bd['news'] = news[:30]
 
-        # liquidityTools：updateTime 刷新 + comment 模板自动生成
+        # 资金字段保留自己的日期；绝不能用中债最新日期伪装DR007/OMO已更新。
         lt = bd.get('liquidityTools')
         if lt:
-            lt['updateTime'] = latest['date']
             try:
                 dr007 = float(lt.get('dr007', 0))
                 policy = float(lt.get('policyRate', 1.40))
@@ -733,14 +732,23 @@ def fetch_bond_yields(trade_date, data):
                     s1 = f"DR007（{dr007:.2f}%）高于7天逆回购政策利率（{policy:.2f}%），资金面边际收敛"
                 else:
                     s1 = f"DR007（{dr007:.2f}%）贴近7天逆回购政策利率（{policy:.2f}%），资金面整体均衡"
-                net = float(lt.get('monthlyNet', 0))
-                if net > 0:
-                    s2 = f"本月公开市场净投放{net:.0f}亿元，央行持续呵护流动性。"
-                elif net < 0:
-                    s2 = f"本月公开市场净回笼{abs(net):.0f}亿元，流动性投放力度偏中性。"
+                dr_date, policy_date = lt.get('dr007Date'), lt.get('policyRateDate')
+                if dr_date and policy_date:
+                    s1 += f"（DR007截至{dr_date}，政策利率截至{policy_date}）"
                 else:
-                    s2 = "本月公开市场投放与到期基本持平，流动性维持平稳。"
+                    s1 += '（历史保留值，缺少独立日期，不参与开窗计分）'
+                net = float(lt.get('monthlyNet', 0))
+                net_date = lt.get('monthlyNetDate')
+                if net_date:
+                    direction = '净投放' if net > 0 else '净回笼' if net < 0 else '投放与到期持平'
+                    amount = f'{abs(net):.0f}亿元' if net else ''
+                    s2 = f"公开市场{direction}{amount}（截至{net_date}）。"
+                else:
+                    s2 = '历史月度净投放缺少独立日期，不参与开窗计分。'
                 lt['comment'] = s1 + '；' + s2
+                dates = [str(x) for x in (dr_date, policy_date, net_date) if x]
+                lt['updateTime'] = max(dates) if dates else '历史资金数据·不参与计分'
+                lt['scoreStatus'] = 'independent_dates_required'
             except Exception as e:
                 print(f"  Warning: liquidity comment build failed: {e}")
 
@@ -2198,52 +2206,9 @@ def _window_fresh(value, reference):
 
 
 def _window_liquidity(data):
-    """债券、国内资金价格、海外利率各±5分；陈旧或缺失一律0分。"""
-    bond = data.get('bondData') or {}
-    reference = ((data.get('broadObservation') or {}).get('tradeDate')
-                 or (data.get('funnel') or {}).get('trade_date'))
-    stats = bond.get('stats') or {}
-    latest = stats.get('latest') or {}
-    y10 = _window_float(((stats.get('1m_change') or {})).get('y10'))
-    bond_fresh = _window_fresh(latest.get('date'), reference) and y10 is not None
-    bond_score = (5 if y10 <= -10 else -5 if y10 >= 10 else 0) if bond_fresh else 0
-    bond_reason = (f"中国10Y近1月{y10:+.1f}bp，修正{bond_score:+d}分" if bond_fresh
-                   else '中国10Y缺失或陈旧，修正0分')
-
-    tools = bond.get('liquidityTools') or {}
-    dr007, policy = _window_float(tools.get('dr007')), _window_float(tools.get('policyRate'))
-    domestic_fresh = (_window_fresh(tools.get('updateTime'), reference)
-                      and dr007 is not None and policy is not None)
-    spread = dr007 - policy if domestic_fresh else None
-    domestic_score = (5 if spread <= -0.05 else -5 if spread >= 0.05 else 0) if domestic_fresh else 0
-    domestic_reason = (f"DR007-政策利率{spread:+.2f}pct，修正{domestic_score:+d}分" if domestic_fresh
-                       else 'DR007缺失或陈旧，修正0分')
-
-    us = bond.get('us') or {}
-    us_latest = us.get('latest') or {}
-    us_history = sorted(us.get('history') or [], key=lambda r: r.get('date') or '')
-    us_y10 = _window_float(us_latest.get('y10'))
-    us_date = _window_date(us_latest.get('date'))
-    previous = _nearest_row(us_history, _sub_months(us_date, 1)) if us_date and us_history else None
-    previous_y10 = _window_float((previous or {}).get('y10'))
-    us_fresh = (_window_fresh(us_latest.get('date'), reference)
-                and us_y10 is not None and previous_y10 is not None)
-    us_change = (us_y10 - previous_y10) * 100 if us_fresh else None
-    overseas_score = (5 if us_change <= -10 else -5 if us_change >= 10 else 0) if us_fresh else 0
-    overseas_reason = (f"美国10Y近1月{us_change:+.1f}bp，修正{overseas_score:+d}分" if us_fresh
-                       else '美国10Y缺失或陈旧，修正0分')
-    items = [
-        {'key': 'bond', 'label': '债券', 'score': bond_score, 'fresh': bond_fresh, 'reason': bond_reason},
-        {'key': 'domestic', 'label': '国内流动性', 'score': domestic_score, 'fresh': domestic_fresh,
-         'reason': domestic_reason, 'spread': round(spread, 4) if spread is not None else None},
-        {'key': 'overseas', 'label': '海外流动性', 'score': overseas_score, 'fresh': us_fresh,
-         'reason': overseas_reason, 'change1mBp': round(us_change, 1) if us_change is not None else None},
-    ]
-    total = sum(x['score'] for x in items)
-    component = round(max(0.0, min(25.0, 12.5 + total * (12.5 / 15))), 1)
-    return {'items': items, 'total': total, 'maxAbsEach': 5, 'component': component,
-            'summary': f"债市与流动性{component:.1f}/25分（原始修正{total:+d}：债券{bond_score:+d}/国内{domestic_score:+d}/海外{overseas_score:+d}）",
-            'rule': '中国10Y、DR007与政策利率差、美国10Y各取-5/0/+5，合计映射为0—25分；数据距本批超过10天或缺失即0分。'}
+    """债市实际参与四层计分；各子项独立核验日期，陈旧或缺失记0。"""
+    from window_liquidity import calculate
+    return calculate(data)
 
 
 def _weekly_reference_snapshot(rows, dynamic_rsi6=None):
@@ -2372,14 +2337,16 @@ def _broad_index_windows(data):
                else '全部暂不开窗：六宽基未同时满足估值、债息、左侧资金与冰点门槛')
     return {'items': rows, 'openCount': len(open_indices), 'openIndices': open_indices,
             'summary': summary, 'liquidity': liquidity, 'openScore': WINDOW_OPEN_SCORE,
-            'modelVersion': 'four_pillar_v1_trial', 'trial': True,
+            'modelVersion': 'four_pillar_v2_trial', 'trial': True,
             'hkShortSelling': {'includedInScore': False,
                                'reason': '港股做空只展示，不纳入A股宽基评分；现有历史快照不足以形成可靠历史分位。'},
             'rule': (f'四层固定试行：近{WINDOW_VALUATION_YEARS}年PE/PB综合Z→估值0—40分（Z≤0才过最低线）；'
-                     '中国10Y、DR007与政策利率差、美国10Y→债息0—25分（至少中性12.5）；'
+                     '国内债市（中债10Y趋势+水位）、国内流动性（DR007政策利差+OMO最近4周）、'
+                     '海外利率（美债10Y趋势+美中利差）各限±5分→债息0—25分（至少中性12.5）；'
                      'ETF份额5日/20日增长及价格20日下跌时5日份额逆势增长→聪明钱0—20分（至少5）；'
                      '融资20日变化近一年≤20%分位、成交额20/120日比近一年≤20%分位、周RSI6≤20各5分（至少5）。'
                      f'四项最低证据同时满足且总分≥{WINDOW_OPEN_SCORE:.0f}才开窗；不是单纯降低旧70分门槛。'
+                     '债息各字段独立核验日期，陈旧/缺失/政策锚失效记0；同一利率不重复计分。'
                      '两融按T+1可得性对齐；周BOLL99和周MA20/50/150/200只参考，不独立开窗。'
                      f'中证A500按实际历史至少{WINDOW_VALUATION_A500_MIN_YEARS}年/{WINDOW_VALUATION_A500_MIN_OBS}个有效日，'
                      f'其他宽基至少{WINDOW_VALUATION_MIN_YEARS}年/{WINDOW_VALUATION_MIN_OBS}个有效日；陈旧或缺失不补假数据。')}
@@ -13146,7 +13113,7 @@ def _build_nt_comment_core(data):
     closed_names = [r.get('indexName') for r in matrix_items if r.get('decision') == 'closed']
     if window == 'closed':
         priority_text, avoid_text = '暂不做', '全部宽基（关窗）'
-    elif matrix.get('modelVersion') == 'four_pillar_v1_trial':
+    elif str(matrix.get('modelVersion') or '').startswith('four_pillar_'):
         # 第0步已逐指数决策，短评不得再由另一套技术排序推翻开窗名单。
         priority_text = '、'.join(open_names[:2]) or '暂不做'
         avoid_text = '、'.join(closed_names[:2]) or '无特别回避'
@@ -13155,7 +13122,7 @@ def _build_nt_comment_core(data):
         avoid_text = '、'.join(r['name'] for r in blocked[:2]) or '无特别回避'
     conclusion = f'结论：{action}｜参考仓位：{position}｜优先：{priority_text}｜回避/暂不做：{avoid_text}'
 
-    if matrix.get('modelVersion') == 'four_pillar_v1_trial':
+    if str(matrix.get('modelVersion') or '').startswith('four_pillar_'):
         window_reason = matrix.get('summary') or f'第0步{window}（水温{temp}）'
     elif window == 'closed':
         window_reason = f'第0步关窗（水温{temp}），大级别约束优先于ETF资金信号'

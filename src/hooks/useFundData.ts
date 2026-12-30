@@ -1383,8 +1383,11 @@ export interface FundData {
       modelVersion?: 'four_pillar_v1_trial' | string; trial?: boolean;
       hkShortSelling?: { includedInScore: boolean; reason: string };
       liquidity: {
-        total: number; maxAbsEach: number; summary: string; rule: string; component?: number;
-        items: Array<{ key: string; label: string; score: number; fresh: boolean; reason: string }>;
+        total: number; maxAbsEach: number; summary: string; rule: string; component?: number; dataNote?: string;
+        items: Array<{
+          key: string; label: string; score: number; fresh: boolean; reason: string; date?: string | null;
+          subitems?: Array<{ key: string; label: string; score: number; fresh: boolean; reason?: string; date?: string | null }>;
+        }>;
       };
       items: Array<{
         indexCode: string; indexName: string; decision: 'open' | 'closed'; reference: string;

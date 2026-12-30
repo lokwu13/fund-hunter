@@ -193,7 +193,7 @@ export default function BondsPanel() {
         <CardContent className="p-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ArrowUpDown className="w-4 h-4 text-amber-600" />
-            <span className="text-sm font-bold">利差 10Y-2Y: <span className="text-amber-700">{latest.spread}%</span></span>
+            <span className="text-sm font-bold">利差 30Y-2Y: <span className="text-amber-700">{latest.spread}%</span></span>
             <Badge className="text-[10px] bg-amber-100 text-amber-700">{latest.spread > 0 ? '正常' : '倒挂'}</Badge>
           </div>
         </CardContent>
@@ -404,8 +404,8 @@ export default function BondsPanel() {
                 <p className="text-lg font-bold text-slate-800">{bd.liquidityTools.dr007}%</p>
               </div>
               <div className="bg-emerald-50 p-2 rounded-lg text-center">
-                <p className="text-[10px] text-emerald-600">7月净投放</p>
-                <p className="text-lg font-bold text-emerald-700">+{bd.liquidityTools.monthlyNet}亿</p>
+                <p className="text-[10px] text-emerald-600">历史月度净投放·不计分</p>
+                <p className="text-lg font-bold text-emerald-700">{bd.liquidityTools.monthlyNet > 0 ? '+' : ''}{bd.liquidityTools.monthlyNet}亿</p>
               </div>
             </div>
 
