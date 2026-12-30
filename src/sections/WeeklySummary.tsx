@@ -297,7 +297,12 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                           {data.longWindow?.valuationGate && (
                             <div className="mt-1 rounded border border-sky-100 bg-white/70 px-1.5 py-1 text-[10px] text-slate-600">
                               <p className="font-semibold text-sky-800">{data.longWindow.valuationGate.summary}</p>
-                              <p className="mt-0.5">窗口作用：{data.longWindow.valuationGate.effect} · 分位采用各指数自身可得历史（最长10年）</p>
+                              <p className="mt-0.5">窗口作用：{data.longWindow.valuationGate.effect} · 历史分位采用各指数自身可得历史（最长10年）；绝对低=PE_TTM≤15且PB≤1.5</p>
+                              {data.longWindow.sellingExhaustion && (
+                                <p className={`mt-0.5 ${data.longWindow.sellingExhaustion.active ? 'font-semibold text-emerald-700' : ''}`}>
+                                  抛售衰竭：{data.longWindow.sellingExhaustion.summary} · 只是底部反弹/反转基础，不等于反转确认
+                                </p>
+                              )}
                             </div>
                           )}
                           <div className="mt-1 grid gap-1">
@@ -305,7 +310,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                               <div key={r.indexCode} className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-slate-600" title={`${r.rsiReason || ''}；${r.valuationReason || ''}；${data.longWindow?.valuationGate?.rule || ''}`}>
                                 <span className={`font-semibold ${r.qualified ? 'text-emerald-700' : 'text-slate-700'}`}>{r.qualified ? '✓' : '—'} {r.indexName}</span>
                                 <span>当周动态RSI6 {r.dynamicWeeklyRsi6 ?? '—'}（{r.dynamicWeeklyRsiDate || '缺'}）· {r.inOversoldZone ? '处于20以下区域' : r.dynamicWeeklyFresh ? '未处于20以下区域' : '行情缺失或不新鲜'}</span>
-                                <span>PE分位 {r.pePct10y ?? '—'}% · PB分位 {r.pbPct10y ?? '—'}% · 估值{r.windowValuationLevel || '未知'}（{r.valuationDate || '日期缺失'}，{r.historyStart || '起点缺失'}起/{r.observations ?? 0}日）</span>
+                                <span>PE {r.peTtm ?? '—'}（分位{r.pePct10y ?? '—'}%）· PB {r.pb ?? '—'}（分位{r.pbPct10y ?? '—'}%）· 历史估值{r.windowValuationLevel || '未知'}{r.windowAbsoluteLow ? ' · 绝对低' : ''}（{r.valuationDate || '日期缺失'}，{r.historyStart || '起点缺失'}起/{r.observations ?? 0}日）</span>
                               </div>
                             ))}
                           </div>

@@ -1327,6 +1327,7 @@ export interface FundData {
       valuationLow: boolean; reason?: string; dataError?: string | null;
       windowValuationLevel?: '低估' | '偏低' | '中性' | '高估' | '分化' | '未知';
       windowValuationValid?: boolean; windowValuationSupportive?: boolean; windowValuationExpensive?: boolean;
+      windowAbsoluteLowValid?: boolean; windowAbsoluteLow?: boolean; windowAnyValuationSupport?: boolean;
     }>;
   };
   broadTrend?: {
@@ -1365,9 +1366,17 @@ export interface FundData {
     broadStates?: Record<string, string>;
     nearPivot?: boolean; allHigh?: boolean;
     valuationGate?: {
-      support: boolean; risk: boolean; supportCount: number; highCount: number;
-      supportIndices: string[]; highIndices: string[]; summary: string; rule: string; effect: string;
+      support: boolean; absoluteSupport: boolean; effectiveSupport: boolean; score: number; risk: boolean;
+      supportCount: number; absoluteLowCount: number; highCount: number;
+      supportIndices: string[]; absoluteLowIndices: string[]; highIndices: string[];
+      summary: string; rule: string; effect: string;
     };
+    sellingExhaustion?: {
+      active: boolean; aligned: boolean; trendDate?: string; oscDate?: string;
+      lowPriceIndices: string[]; lowVolumeIndices: string[]; lowPriceCount: number; lowVolumeCount: number;
+      marginStreak: number; marginDown: boolean; summary: string; rule: string;
+    };
+    standardOpenBasis?: 'valuation_pattern' | 'valuation_selling_exhaustion' | 'warm_pattern' | 'boll_reversal' | null;
     bondY10_1m?: number | null; bondNote?: string;
     startedDate?: string | null; remainingDays?: number;
     extremeEvidence?: Array<any>; triggerIndices?: string[];

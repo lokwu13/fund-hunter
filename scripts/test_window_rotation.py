@@ -27,26 +27,39 @@ def quiet_extreme(*_args, **_kwargs):
 
 class LongWindowRegressionTests(unittest.TestCase):
     @staticmethod
-    def valuation_item(code, name, pe, pb, fresh=True, sufficient=True):
+    def valuation_item(code, name, pe, pb, fresh=True, sufficient=True, pe_ttm=None, pb_value=None):
         return {
             'indexCode': code, 'indexName': name, 'pePct10y': pe, 'pbPct10y': pb,
+            'peTtm': pe_ttm, 'pb': pb_value,
             'fresh': fresh, 'sufficientHistory': sufficient, 'valuationDate': '20261229',
             'historyStart': '20161229', 'observations': 2428,
         }
 
-    def make_data(self, temp='🔴冷', state='无形态', valuations=None):
+    def make_data(self, temp='🔴冷', state='无形态', valuations=None,
+                  low_price=(), low_volume=(), margin_down=False):
+        codes = ('000016.SH', '000300.SH', '000905.SH')
         return {
             'bondData': {
-                'marginTrading': {'temp': temp, 'verdict': '不支持' if '冷' in temp else '支持'},
+                'marginTrading': {
+                    'temp': temp, 'verdict': '不支持' if '冷' in temp else '支持',
+                    'trend': '下降' if margin_down else '持平',
+                    'streak': 5 if margin_down else 0, 'direction': -1 if margin_down else 0,
+                    'suspect': False,
+                },
                 'stats': {'1m_change': {'y10': -6.6}},
+            },
+            'broadTrend': {
+                'trade_date': '2026-12-29',
+                'items': [{'indexCode': c, 'tier': '低位' if c in low_price else '半路'} for c in codes],
             },
             'broadVcp': {'items': [
                 {'indexCode': code, 'state': state}
-                for code in ('000016.SH', '000300.SH', '000905.SH')
+                for code in codes
             ]},
             'broadOsc': {
                 'trade_date': '2026-12-29', 'sellAlerts': [],
                 'buyWindows': [], 'reboundWatch': [],
+                'items': [{'indexCode': c, 'lowVol': c in low_volume, 'volShrink': False} for c in codes],
             },
             'broadObservation': {'items': valuations or []},
         }
@@ -80,22 +93,28 @@ class LongWindowRegressionTests(unittest.TestCase):
 
     def test_20261229_real_valuation_snapshot_supports_half_window(self):
         valuations = [
-            self.valuation_item('000016.SH', '上证50', 90.8, 70.5),
-            self.valuation_item('000300.SH', '沪深300', 58.4, 26.7),
-            self.valuation_item('000510.SH', '中证A500', 39.6, 22.7),
-            self.valuation_item('000905.SH', '中证500', 46.5, 44.3),
-            self.valuation_item('000688.SH', '科创50', 5.6, 80.6),
-            self.valuation_item('399673.SZ', '创业板50', 0.1, 3.6),
+            self.valuation_item('000016.SH', '上证50', 90.8, 70.5, pe_ttm=11.9987, pb_value=1.2866),
+            self.valuation_item('000300.SH', '沪深300', 58.4, 26.7, pe_ttm=13.168, pb_value=1.3564),
+            self.valuation_item('000510.SH', '中证A500', 39.6, 22.7, pe_ttm=15.3982, pb_value=1.5082),
+            self.valuation_item('000905.SH', '中证500', 46.5, 44.3, pe_ttm=25.2183, pb_value=1.8565),
+            self.valuation_item('000688.SH', '科创50', 5.6, 80.6, pe_ttm=39.7694, pb_value=6.9167),
+            self.valuation_item('399673.SZ', '创业板50', 0.1, 3.6, pe_ttm=19.4499, pb_value=3.5876),
         ]
         result = self.build(self.make_data(valuations=valuations))
         gate = result['valuationGate']
         self.assertEqual(result['window'], 'half')
         self.assertEqual(result['standardWindow'], 'half')
         self.assertTrue(gate['support'])
+        self.assertTrue(gate['absoluteSupport'])
+        self.assertTrue(gate['effectiveSupport'])
+        self.assertEqual(gate['score'], 2)
         self.assertFalse(gate['risk'])
         self.assertEqual(gate['supportCount'], 2)
+        self.assertEqual(gate['absoluteLowCount'], 2)
         self.assertEqual(gate['highCount'], 1)
         self.assertEqual(gate['supportIndices'], ['中证A500', '创业板50'])
+        self.assertEqual(gate['absoluteLowIndices'], ['上证50', '沪深300'])
+        self.assertFalse(result['sellingExhaustion']['active'])
         levels = {x['indexName']: x['windowValuationLevel'] for x in gate['items']}
         self.assertEqual(levels, {'上证50': '高估', '沪深300': '中性', '中证A500': '偏低',
                                   '中证500': '中性', '科创50': '分化', '创业板50': '低估'})
@@ -106,6 +125,76 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertFalse(result['valuationGate']['support'])
         self.assertEqual(result['valuationGate']['supportCount'], 1)
         self.assertEqual(result['window'], 'closed')
+
+    def test_absolute_low_alone_can_support_half_but_not_open(self):
+        valuations = [
+            self.valuation_item('000016.SH', '上证50', 50, 50, pe_ttm=12, pb_value=1.2),
+            self.valuation_item('000300.SH', '沪深300', 55, 45, pe_ttm=13, pb_value=1.4),
+        ]
+        result = self.build(self.make_data(valuations=valuations))
+        gate = result['valuationGate']
+        self.assertFalse(gate['support'])
+        self.assertTrue(gate['absoluteSupport'])
+        self.assertTrue(gate['effectiveSupport'])
+        self.assertEqual(gate['score'], 1)
+        self.assertEqual(result['window'], 'half')
+
+    def test_valuation_plus_near_pattern_opens_cold_window(self):
+        valuations = [
+            self.valuation_item('000510.SH', '中证A500', 20, 20),
+            self.valuation_item('399673.SZ', '创业板50', 10, 10),
+        ]
+        result = self.build(self.make_data(state='临近枢轴', valuations=valuations))
+        self.assertEqual(result['window'], 'open')
+        self.assertEqual(result['standardOpenBasis'], 'valuation_pattern')
+
+    def test_valuation_plus_selling_exhaustion_opens_bottom_repair_window(self):
+        valuations = [
+            self.valuation_item('000510.SH', '中证A500', 20, 20),
+            self.valuation_item('399673.SZ', '创业板50', 10, 10),
+        ]
+        data = self.make_data(valuations=valuations,
+                              low_price=('000300.SH', '000905.SH'),
+                              low_volume=('000300.SH', '000905.SH'), margin_down=True)
+        result = self.build(data)
+        self.assertTrue(result['sellingExhaustion']['active'])
+        self.assertEqual(result['window'], 'open')
+        self.assertEqual(result['standardOpenBasis'], 'valuation_selling_exhaustion')
+        self.assertIn('不等于反转已确认', result['valuationGate']['effect'])
+
+    def test_selling_exhaustion_without_valuation_is_only_half(self):
+        data = self.make_data(low_price=('000300.SH', '000905.SH'),
+                              low_volume=('000300.SH', '000905.SH'), margin_down=True)
+        result = self.build(data)
+        self.assertTrue(result['sellingExhaustion']['active'])
+        self.assertEqual(result['window'], 'half')
+        self.assertIn('缺少有效估值支撑', result['valuationGate']['effect'])
+
+    def test_exhaustion_requires_two_indices_and_aligned_dates(self):
+        data = self.make_data(low_price=('000300.SH', '000905.SH'),
+                              low_volume=('000300.SH',), margin_down=True)
+        self.assertFalse(self.build(data)['sellingExhaustion']['active'])
+        data = self.make_data(low_price=('000300.SH', '000905.SH'),
+                              low_volume=('000300.SH', '000905.SH'), margin_down=True)
+        data['broadTrend']['trade_date'] = '2026-12-28'
+        result = self.build(data)
+        self.assertFalse(result['sellingExhaustion']['aligned'])
+        self.assertFalse(result['sellingExhaustion']['active'])
+
+    def test_absolute_low_needs_fresh_positive_values_but_not_long_history(self):
+        items = [
+            self.valuation_item('000016.SH', '上证50', None, None, sufficient=False,
+                                pe_ttm=12, pb_value=1.2),
+            self.valuation_item('000300.SH', '沪深300', None, None, sufficient=False,
+                                pe_ttm=13, pb_value=1.4),
+            self.valuation_item('000510.SH', '中证A500', None, None, fresh=False,
+                                pe_ttm=12, pb_value=1.2),
+        ]
+        gate = ud._broad_window_valuation(items)
+        self.assertTrue(gate['absoluteSupport'])
+        self.assertEqual(gate['absoluteLowCount'], 2)
+        self.assertFalse(gate['support'])
+        self.assertEqual([x['windowValuationLevel'] for x in gate['items']], ['未知', '未知', '未知'])
 
     def test_two_high_indices_cap_warm_and_boll_upgrade_and_close_cold(self):
         highs = [
@@ -132,6 +221,7 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertEqual([x['windowValuationLevel'] for x in gate['items']],
                          ['分化', '未知', '未知', '未知'])
         self.assertFalse(gate['support'])
+        self.assertFalse(gate['absoluteSupport'])
         self.assertFalse(gate['risk'])
         self.assertEqual(gate['supportCount'], 0)
         self.assertEqual(gate['highCount'], 0)
