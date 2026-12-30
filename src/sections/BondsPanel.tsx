@@ -131,21 +131,23 @@ export default function BondsPanel() {
 
   const indexWindows = data.longWindow?.indexWindows;
   const openIndices = (indexWindows?.items || []).filter(item => item.decision === 'open').map(item => item.indexName);
+  const trialIndices = (indexWindows?.items || []).filter(item => item.decision === 'trial').map(item => item.indexName);
   const windowConclusion = !indexWindows
     ? '暂不判断'
-    : openIndices.length === 0
-      ? '全部暂不开窗'
-      : openIndices.length === indexWindows.items.length
-        ? '全部开窗'
-        : '局部开窗';
+    : openIndices.length > 0
+      ? `${openIndices.length === indexWindows.items.length ? '全部' : '局部'}四层共振开窗${trialIndices.length ? '＋左侧试仓' : ''}`
+      : trialIndices.length > 0 ? '左侧试仓｜低仓位' : '全部暂不开窗';
+  const windowNames = openIndices.length > 0
+    ? `四层共振：${openIndices.join('、')}${trialIndices.length ? `｜试仓：${trialIndices.join('、')}` : ''}`
+    : trialIndices.length > 0 ? `试仓：${trialIndices.join('、')}｜四层共振：无` : '无';
 
   return (
     <div className="space-y-6">
       <p className="text-[10px] text-slate-400 -mb-3">📌 本栏服务总览漏斗「第0步 · 水温与做多窗口」：利率/流动性/两融决定仓位上限</p>
-      <Card className={openIndices.length > 0 ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-slate-50'}>
+      <Card className={openIndices.length > 0 ? 'border-emerald-200 bg-emerald-50' : trialIndices.length > 0 ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-slate-50'}>
         <CardContent className="p-3">
-          <p className={`text-sm font-bold ${openIndices.length > 0 ? 'text-emerald-800' : 'text-slate-800'}`}>
-            开窗结论：{windowConclusion}｜开窗指数：{openIndices.length > 0 ? openIndices.join('、') : '无'}
+          <p className={`text-sm font-bold ${openIndices.length > 0 ? 'text-emerald-800' : trialIndices.length > 0 ? 'text-amber-800' : 'text-slate-800'}`}>
+            开窗结论：{windowConclusion}｜{windowNames}
           </p>
         </CardContent>
       </Card>

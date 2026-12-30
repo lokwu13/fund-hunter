@@ -2259,12 +2259,16 @@ def _build_broad_weekly_reference(data):
 
 
 def _broad_index_windows(data):
-    """固定四层试行：估值40 + 债息25 + ETF聪明钱20 + 冰点15。"""
+    """双窗：原四层共振窗不变，另设仅低仓位的左侧试仓窗。"""
     liquidity = _window_liquidity(data)
     observations = {x.get('indexCode'): x for x in (data.get('broadObservation') or {}).get('items') or []}
     references = {x.get('indexCode'): x for x in (data.get('broadWeeklyReference') or {}).get('items') or []}
     evidence = _window_market_evidence(data)
     liquidity_component = round(max(0.0, min(25.0, 12.5 + liquidity['total'] * (12.5 / 15))), 1)
+    channels = {x.get('key'): x for x in liquidity['items']}
+    domestic_gate_score = int((channels.get('bond') or {}).get('score') or 0) + int(
+        (channels.get('domestic') or {}).get('score') or 0)
+    overseas_rate_score = int((channels.get('overseas') or {}).get('score') or 0)
     rows = []
     for code, name in OBSERVATION_INDICES:
         value = observations.get(code) or {}
@@ -2292,7 +2296,11 @@ def _broad_index_windows(data):
                 blockers.append('两融/成交/周RSI未到冰点')
             if score < WINDOW_OPEN_SCORE:
                 blockers.append(f'四层总分不足{WINDOW_OPEN_SCORE:.0f}')
-        decision = 'open' if eligible and not blockers else 'closed'
+        trial_eligible = bool(
+            eligible and score >= WINDOW_OPEN_SCORE and valuation_component >= 20
+            and smart_component >= 5 and ice_component >= 5
+            and domestic_gate_score >= 0 and liquidity_component < 12.5)
+        decision = 'open' if eligible and not blockers else 'trial' if trial_eligible else 'closed'
         zone = ('下轨极值' if z <= -2 else '中枢下方' if z < 0 else '中枢上方' if z <= 2 else '上轨极值') if z is not None else '样本不足'
         def fmt(value, digits=1, suffix=''):
             return f'{value:.{digits}f}{suffix}' if _window_number(value) else '—'
@@ -2302,16 +2310,23 @@ def _broad_index_windows(data):
             f"ETF份额5日{fmt(factor.get('etf5Pct'), 1, '%')}/20日{fmt(factor.get('etf20Pct'), 1, '%')}；"
             f"融资20日变化分位{fmt(factor.get('finIcePct'), 0, '%')}、成交冰点分位{fmt(factor.get('turnoverIcePct'), 0, '%')}、"
             f"周RSI6 {fmt(factor.get('weeklyRsi6'))}")
-        reason = (factor_reason + '；' + ('四层证据齐备，开窗' if decision == 'open' else '暂不开窗：' + '、'.join(blockers))
+        trial_reason = (f'国内债市+国内流动性{domestic_gate_score:+d}分，海外利率{overseas_rate_score:+d}分；'
+                        '国内条件通过，海外利率仍扣分，仅未达四层共振窗债息门槛，左侧试仓且限低仓位')
+        decision_reason = ('四层证据齐备，打开四层共振窗' if decision == 'open'
+                           else trial_reason if decision == 'trial'
+                           else '暂不开窗：' + '、'.join(blockers))
+        reason = (factor_reason + '；' + decision_reason
                   if eligible else value.get('windowReason') or '估值数据缺失，暂不开窗')
         technical_reference = references.get(code) or {'available': False, 'summary': '同指数周线技术参考缺失'}
         reason += '；技术参考：' + (technical_reference.get('summary') or '缺失')
         rows.append({
             'indexCode': code, 'indexName': name, 'decision': decision,
-            'reference': '开窗' if decision == 'open' else '暂不开窗',
-            'openBasis': 'four_pillar' if decision == 'open' else None,
-            'windowType': '四层共振窗' if decision == 'open' else None,
+            'reference': '开窗' if decision == 'open' else '左侧试仓' if decision == 'trial' else '暂不开窗',
+            'openBasis': 'four_pillar' if decision == 'open' else 'left_trial' if decision == 'trial' else None,
+            'windowType': '四层共振窗' if decision == 'open' else '左侧试仓窗' if decision == 'trial' else None,
             'technicalReference': technical_reference, 'blockers': blockers,
+            'trialReason': trial_reason if decision == 'trial' else None,
+            'domesticGateScore': domestic_gate_score, 'overseasRateScore': overseas_rate_score,
             'score': score, 'baseScore': base, 'liquidityAdjustment': liquidity['total'] if eligible else None,
             'valuationComponent': valuation_component, 'liquidityComponent': liquidity_component,
             'smartComponent': smart_component, 'iceComponent': ice_component,
@@ -2333,11 +2348,19 @@ def _broad_index_windows(data):
             'factorReady': bool(factor.get('factorReady')),
         })
     open_indices = [x['indexName'] for x in rows if x['decision'] == 'open']
-    summary = ('局部开窗：' + '、'.join(f'{x}（四层共振窗）' for x in open_indices) + '；其余暂不开窗' if open_indices
-               else '全部暂不开窗：六宽基未同时满足估值、债息、左侧资金与冰点门槛')
+    trial_indices = [x['indexName'] for x in rows if x['decision'] == 'trial']
+    summary_parts = []
+    if open_indices:
+        summary_parts.append('局部开窗：' + '、'.join(f'{x}（四层共振窗）' for x in open_indices))
+    if trial_indices:
+        summary_parts.append('左侧试仓（低仓位）：' + '、'.join(trial_indices))
+    has_closed = len(open_indices) + len(trial_indices) < len(rows)
+    summary = ('；'.join(summary_parts) + ('；其余暂不开窗' if has_closed else '') if summary_parts
+               else '全部暂不开窗：六宽基未满足四层共振窗或左侧试仓窗门槛')
     return {'items': rows, 'openCount': len(open_indices), 'openIndices': open_indices,
+            'trialCount': len(trial_indices), 'trialIndices': trial_indices,
             'summary': summary, 'liquidity': liquidity, 'openScore': WINDOW_OPEN_SCORE,
-            'modelVersion': 'four_pillar_v2_trial', 'trial': True,
+            'modelVersion': 'four_pillar_v3_dual_trial', 'trial': True,
             'hkShortSelling': {'includedInScore': False,
                                'reason': '港股做空只展示，不纳入A股宽基评分；现有历史快照不足以形成可靠历史分位。'},
             'rule': (f'四层固定试行：近{WINDOW_VALUATION_YEARS}年PE/PB综合Z→估值0—40分（Z≤0才过最低线）；'
@@ -2345,7 +2368,9 @@ def _broad_index_windows(data):
                      '海外利率（美债10Y趋势+美中利差）各限±5分→债息0—25分（至少中性12.5）；'
                      'ETF份额5日/20日增长及价格20日下跌时5日份额逆势增长→聪明钱0—20分（至少5）；'
                      '融资20日变化近一年≤20%分位、成交额20/120日比近一年≤20%分位、周RSI6≤20各5分（至少5）。'
-                     f'四项最低证据同时满足且总分≥{WINDOW_OPEN_SCORE:.0f}才开窗；不是单纯降低旧70分门槛。'
+                     f'四项最低证据同时满足且总分≥{WINDOW_OPEN_SCORE:.0f}才打开四层共振窗；不是单纯降低旧70分门槛。'
+                     f'左侧试仓窗不替代全窗：总分≥{WINDOW_OPEN_SCORE:.0f}、估值≥20、ETF≥5、冰点≥5、'
+                     '国内债市+国内流动性原始分≥0，且仅总债息<12.5未过；海外利率仍计入债息和总分，试仓只对应低仓位。'
                      '债息各字段独立核验日期，陈旧/缺失/政策锚失效记0；同一利率不重复计分。'
                      '两融按T+1可得性对齐；周BOLL99和周MA20/50/150/200只参考，不独立开窗。'
                      f'中证A500按实际历史至少{WINDOW_VALUATION_A500_MIN_YEARS}年/{WINDOW_VALUATION_A500_MIN_OBS}个有效日，'
@@ -2353,14 +2378,14 @@ def _broad_index_windows(data):
 
 
 def build_long_window(data):
-    """第0步以估值、债息、左侧资金与冰点四层证据决定开窗。"""
+    """第0步双窗：四层共振窗为正式窗，左侧试仓窗只允许低仓位。"""
     previous_window = dict(data.get('longWindow') or {})
     margin = ((data.get('bondData') or {}).get('marginTrading') or {})
     temp, verdict = margin.get('temp') or '', margin.get('verdict') or ''
     data['broadWeeklyReference'] = _build_broad_weekly_reference(data)
     matrix = _broad_index_windows(data)
-    standard_window = 'open' if matrix['openCount'] else 'closed'
-    open_basis = 'four_pillar' if matrix['openCount'] else ''
+    standard_window = 'open' if matrix['openCount'] or matrix['trialCount'] else 'closed'
+    open_basis = 'four_pillar' if matrix['openCount'] else 'left_trial' if matrix['trialCount'] else ''
 
     osc = data.get('broadOsc') or {}
     sell_alerts = osc.get('sellAlerts') or []
@@ -3992,7 +4017,8 @@ def build_funnel(data):
     # ── 第0步 做多窗口 ──
     lw = data.get('longWindow') or {}
     w = 'open' if lw.get('window') == 'open' else 'closed'
-    lamp0 = '🟢' if w == 'open' else '🔴'
+    trial_only = lw.get('standardOpenBasis') == 'left_trial'
+    lamp0 = '🟡' if trial_only else '🟢' if w == 'open' else '🔴'
     extreme_open = lw.get('windowType') == 'extreme_rebound'
     concl0 = ((lw.get('indexWindows') or {}).get('summary')
               or ('开窗：RSI6极端修复临时窗' if extreme_open else '全部暂不开窗'))
@@ -4007,6 +4033,7 @@ def build_funnel(data):
         concl0 += '；' + dividend_summary
     guide0 = ('本步回答：今天能不能做多？' + concl0 +
               ('。下级全部标灰"窗口未开"，无需往下翻' if w == 'closed'
+               else '。继续第1步定风格，仅低仓位左侧试仓，不等同四层共振全窗' if trial_only
                else '。可以继续看第1步，但只观察不动手' if w == 'half'
                else '。继续第1步定风格，RSI6临时窗不解释为趋势反转或买点' if extreme_open
                else '。继续第1步定风格'))
@@ -13002,10 +13029,10 @@ def fetch_nt_upgrade(pro, trade_date, data):
 
 
 def _build_nt_comment_core(data):
-    """生成两行宽基短评；最终窗口优先，资金只调整同级排序，不越过周线约束。
+    """生成两行宽基短评；双窗结论优先，技术排序不得推翻第0步名单。
 
-    固定仓位映射：标准开窗=可操作/中性（30%–60%）；半窗或RSI6临时窗=
-    谨慎操作/低（10%–30%）；关窗=暂不适合操作/低（0%–20%）。关键数据不足=
+    固定仓位映射：四层共振窗=可操作/中性（30%–60%）；左侧试仓窗、半窗或RSI6临时窗=
+    左侧试仓或谨慎操作/低（10%–30%）；关窗=暂不适合操作/低（0%–20%）。关键数据不足=
     暂不判断。仅作宽基仓位研究，不构成个股买卖建议。
     """
     lw = data.get('longWindow') or {}
@@ -13021,6 +13048,8 @@ def _build_nt_comment_core(data):
 
     if window == 'closed':
         action, position = '暂不适合操作', '低（0%–20%）'
+    elif lw.get('standardOpenBasis') == 'left_trial':
+        action, position = '左侧试仓', '低（10%–30%）'
     elif window == 'half' or lw.get('windowType') == 'extreme_rebound' or lw.get('temporary'):
         action, position = '谨慎操作', '低（10%–30%）'
     elif '冷' in temp:
@@ -13110,12 +13139,13 @@ def _build_nt_comment_core(data):
     matrix = lw.get('indexWindows') or {}
     matrix_items = matrix.get('items') or []
     open_names = [r.get('indexName') for r in matrix_items if r.get('decision') == 'open']
+    trial_names = [r.get('indexName') for r in matrix_items if r.get('decision') == 'trial']
     closed_names = [r.get('indexName') for r in matrix_items if r.get('decision') == 'closed']
     if window == 'closed':
         priority_text, avoid_text = '暂不做', '全部宽基（关窗）'
     elif str(matrix.get('modelVersion') or '').startswith('four_pillar_'):
-        # 第0步已逐指数决策，短评不得再由另一套技术排序推翻开窗名单。
-        priority_text = '、'.join(open_names[:2]) or '暂不做'
+        # 第0步已逐指数决策，短评不得再由另一套技术排序推翻开窗/试仓名单。
+        priority_text = '、'.join((open_names or trial_names)[:2]) or '暂不做'
         avoid_text = '、'.join(closed_names[:2]) or '无特别回避'
     else:
         priority_text = '、'.join(r['name'] for r in eligible[:2]) or '暂不做'
@@ -13124,6 +13154,8 @@ def _build_nt_comment_core(data):
 
     if str(matrix.get('modelVersion') or '').startswith('four_pillar_'):
         window_reason = matrix.get('summary') or f'第0步{window}（水温{temp}）'
+        if not open_names and trial_names:
+            window_reason += '；海外利率仍计入债息和总分，左侧试仓不等于四层共振全窗'
     elif window == 'closed':
         window_reason = f'第0步关窗（水温{temp}），大级别约束优先于ETF资金信号'
     elif window == 'half':

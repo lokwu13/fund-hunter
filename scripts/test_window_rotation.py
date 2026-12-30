@@ -323,6 +323,90 @@ class LongWindowRegressionTests(unittest.TestCase):
         self.assertEqual(result['indexWindows']['openCount'], 0)
         self.assertTrue(all(x['decision'] == 'closed' for x in result['indexWindows']['items']))
 
+    def make_left_trial_data(self, overrides=None):
+        data = self.make_data(overrides or {'399673.SZ': {'base': 80.0, 'z': -1.0}})
+        data['bondData']['stats']['latest']['y10'] = 1.90  # 国内债市水位+2
+        data['bondData']['liquidityTools']['omoWeekly'] = [
+            {'date': date, 'value': -1000, 'source': '测试OMO'}
+            for date in ('2026-12-04', '2026-12-11', '2026-12-18', '2026-12-25')
+        ]  # DR007为0、OMO为-2，国内债市+国内流动性恰好为0
+        data['bondData']['us']['latest']['y10'] = 5.00
+        data['bondData']['us']['history'] = [
+            {'date': '2026-11-28', 'y10': 4.88}, {'date': '2026-12-29', 'y10': 5.00},
+        ]  # 美债趋势-3、利差-2，海外利率-5
+        return data
+
+    def test_left_trial_opens_only_chinext50_without_inflating_formal_open_count(self):
+        data = self.make_left_trial_data()
+        result = self.build(data)
+        matrix = result['indexWindows']
+        row = next(x for x in matrix['items'] if x['indexCode'] == '399673.SZ')
+        self.assertEqual(matrix['liquidity']['total'], -5)
+        self.assertEqual(row['liquidityComponent'], 8.3)
+        self.assertEqual(row['score'], 73.3)
+        self.assertEqual(row['domesticGateScore'], 0)
+        self.assertEqual(row['overseasRateScore'], -5)
+        self.assertEqual(row['decision'], 'trial')
+        self.assertEqual(row['openBasis'], 'left_trial')
+        self.assertEqual(row['windowType'], '左侧试仓窗')
+        self.assertEqual(matrix['openCount'], 0)
+        self.assertEqual(matrix['openIndices'], [])
+        self.assertEqual(matrix['trialCount'], 1)
+        self.assertEqual(matrix['trialIndices'], ['创业板50'])
+        self.assertEqual(result['window'], 'open')
+        self.assertEqual(result['standardOpenBasis'], 'left_trial')
+
+    def test_left_trial_requires_nonnegative_domestic_bond_and_liquidity(self):
+        data = self.make_left_trial_data()
+        data['bondData']['stats']['latest']['y10'] = 2.80
+        data['bondData']['stats']['1m_change']['y10'] = 12.0
+        result = self.build(data)
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '399673.SZ')
+        self.assertLess(row['domesticGateScore'], 0)
+        self.assertGreaterEqual(row['score'], 60)
+        self.assertEqual(row['decision'], 'closed')
+        self.assertEqual(result['indexWindows']['trialCount'], 0)
+
+    def test_left_trial_does_not_relax_score_valuation_smart_or_ice_gates(self):
+        cases = [
+            ('总分', {'399673.SZ': {'base': 60.0, 'z': -0.3}}, {}),
+            ('估值', {'399673.SZ': {'base': 47.0, 'z': 0.1}}, {'399673.SZ': {'iceComponent': 15}}),
+            ('ETF', None, {'399673.SZ': {'smartComponent': 0, 'iceComponent': 15}}),
+            ('冰点', None, {'399673.SZ': {'iceComponent': 0}}),
+        ]
+        for label, overrides, evidence in cases:
+            with self.subTest(label=label):
+                result = self.build(self.make_left_trial_data(overrides), evidence_overrides=evidence)
+                row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '399673.SZ')
+                self.assertEqual(row['decision'], 'closed')
+                self.assertEqual(result['indexWindows']['trialCount'], 0)
+                self.assertEqual(result['indexWindows']['openCount'], 0)
+
+    def test_formal_four_pillar_window_stays_open_not_downgraded_to_trial(self):
+        result = self.build(self.make_data({'399673.SZ': {'base': 80.0, 'z': -1.0}}))
+        row = next(x for x in result['indexWindows']['items'] if x['indexCode'] == '399673.SZ')
+        self.assertEqual(row['decision'], 'open')
+        self.assertEqual(row['openBasis'], 'four_pillar')
+        self.assertEqual(result['indexWindows']['openIndices'], ['创业板50'])
+        self.assertEqual(result['indexWindows']['trialCount'], 0)
+        self.assertEqual(result['standardOpenBasis'], 'four_pillar')
+
+    def test_trial_only_short_comment_is_low_position_and_prioritizes_trial_index(self):
+        data = self.make_left_trial_data()
+        self.build(data)
+        data['broadOsc']['items'] = [
+            {'indexCode': code, 'indexName': name, 'state': '中性'}
+            for code, name in ud.OBSERVATION_INDICES
+        ]
+        data['broadTrend'] = {'items': [
+            {'indexCode': code, 'indexName': name, 'status': '无数据'}
+            for code, name in ud.OBSERVATION_INDICES
+        ]}
+        comment = ud._build_nt_comment_core(data)
+        self.assertTrue(comment.startswith('结论：左侧试仓｜参考仓位：低（10%–30%）｜优先：创业板50'))
+        self.assertNotIn('参考仓位：中性', comment)
+        self.assertIn('左侧试仓（低仓位）：创业板50', comment)
+
     def test_us_treasury_official_csv_updates_history(self):
         class Response:
             text = 'Date,"2 Yr","5 Yr","10 Yr","30 Yr"\n12/29/2026,4.85,4.89,5.07,5.46\n'

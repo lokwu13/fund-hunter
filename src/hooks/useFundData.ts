@@ -1379,7 +1379,8 @@ export interface FundData {
     broadStates?: Record<string, string>;
     nearPivot?: boolean; allHigh?: boolean;
     indexWindows?: {
-      openCount: number; openIndices: string[]; summary: string; rule: string; openScore: number;
+      openCount: number; openIndices: string[]; trialCount?: number; trialIndices?: string[];
+      summary: string; rule: string; openScore: number;
       modelVersion?: 'four_pillar_v1_trial' | string; trial?: boolean;
       hkShortSelling?: { includedInScore: boolean; reason: string };
       liquidity: {
@@ -1390,10 +1391,11 @@ export interface FundData {
         }>;
       };
       items: Array<{
-        indexCode: string; indexName: string; decision: 'open' | 'closed'; reference: string;
-        openBasis?: 'valuation_center' | 'four_pillar' | null;
-        windowType?: '估值窗' | '四层共振窗' | null;
-        blockers?: string[]; factorReady?: boolean;
+        indexCode: string; indexName: string; decision: 'open' | 'trial' | 'closed'; reference: string;
+        openBasis?: 'valuation_center' | 'four_pillar' | 'left_trial' | null;
+        windowType?: '估值窗' | '四层共振窗' | '左侧试仓窗' | null;
+        blockers?: string[]; factorReady?: boolean; trialReason?: string | null;
+        domesticGateScore?: number; overseasRateScore?: number;
         technicalReference?: {
           available: boolean; tradeDate?: string; weeklyClose?: number; summary?: string;
           weeklyRsi6?: number | null; rsi6Oversold?: boolean;
@@ -1422,7 +1424,7 @@ export interface FundData {
         valuationDate: string | null; reason: string;
       }>;
     };
-    standardOpenBasis?: 'valuation_center' | 'four_pillar' | null;
+    standardOpenBasis?: 'valuation_center' | 'four_pillar' | 'left_trial' | null;
     bondY10_1m?: number | null; bondNote?: string;
     startedDate?: string | null; remainingDays?: number;
     extremeEvidence?: Array<any>; triggerIndices?: string[];

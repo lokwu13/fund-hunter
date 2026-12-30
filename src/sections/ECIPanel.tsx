@@ -996,10 +996,10 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                   <Badge className="bg-amber-400 text-white text-[10px]">半窗·谨慎关注</Badge>
                 )}
                 {data.longWindow?.window === 'open' && (
-                  <Badge className="bg-emerald-600 text-white text-[10px]">
+                  <Badge className={`${data.longWindow.standardOpenBasis === 'left_trial' ? 'bg-amber-500' : 'bg-emerald-600'} text-white text-[10px]`}>
                     {data.longWindow.windowType === 'extreme_rebound'
                       ? '当周动态RSI6≤20·临时窗（周内会变化）'
-                      : '做多窗口打开'}
+                      : data.longWindow.standardOpenBasis === 'left_trial' ? '左侧试仓·低仓位' : '四层共振窗打开'}
                   </Badge>
                 )}
               </CardTitle>

@@ -298,9 +298,9 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                 {data.longWindow.indexWindows.items.map((r) => (
                                   <div key={r.indexCode} className="flex items-center gap-x-2 gap-y-0.5 flex-wrap rounded border border-sky-100 bg-white/80 px-2 py-1.5" title={r.reason}>
                                     <span className="text-xs font-semibold text-slate-800">{r.indexName}</span>
-                                    <Badge className={`text-[10px] h-5 border-0 ${r.decision === 'open' ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'}`}>{r.reference}</Badge>
-                                    {r.decision === 'open' && r.windowType && (
-                                      <Badge className="text-[9px] h-4 border-0 bg-emerald-100 text-emerald-700">{r.windowType}</Badge>
+                                    <Badge className={`text-[10px] h-5 border-0 ${r.decision === 'open' ? 'bg-emerald-600 text-white' : r.decision === 'trial' ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-700'}`}>{r.reference}</Badge>
+                                    {r.decision !== 'closed' && r.windowType && (
+                                      <Badge className={`text-[9px] h-4 border-0 ${r.decision === 'trial' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>{r.windowType}</Badge>
                                     )}
                                     {r.score != null ? (
                                       <span className="text-[10px] text-slate-600">
@@ -308,6 +308,9 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                       </span>
                                     ) : (
                                       <span className="text-[10px] text-slate-500">可得历史{r.windowYears}年 · 估值样本不足</span>
+                                    )}
+                                    {r.decision === 'trial' && (
+                                      <span className="block w-full text-[10px] font-medium text-amber-800">国内条件通过，海外利率扣分；仅低仓位左侧试仓，不是四层共振全窗。</span>
                                     )}
                                     {r.decision === 'closed' && !!r.blockers?.length && (
                                       <span className="block w-full text-[10px] font-medium text-amber-700">未过：{r.blockers.join('、')}</span>
