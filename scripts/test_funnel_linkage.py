@@ -156,9 +156,17 @@ class FunnelLinkageIntegrationTest(unittest.TestCase):
         self.assertIn('eciCoverage', step2['sectorUniverse'])
 
     def test_bottom_validation_never_overrides_mine_exclusion(self):
-        data = self.run_funnel(self.make_data(mine=True))
+        data = self.make_data(mine=True)
+        data['vcpStocks']['bottomShapeWatch'] = [{
+            'code': '000001.SZ', 'name': '样本股', 'sector': '半导体',
+            'eligible': True, 'qualificationStatus': 'eligible', 'classicScore': 80,
+            'patternEvidence': {},
+        }]
+        data = self.run_funnel(data)
         step3 = next(x for x in data['funnel']['steps'] if x['key'] == 'vcp')
         self.assertEqual(step3['rows'], [])
+        self.assertEqual(step3['bottomShapeRows'], [])
+        self.assertEqual(data['vcpStocks']['bottomShapeWatch'], [])
         self.assertEqual(data['vcpStocks']['droppedByMine'][0]['code'], '000001.SZ')
 
     def test_stale_scan_is_not_an_early_signal(self):

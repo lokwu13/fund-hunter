@@ -4485,10 +4485,15 @@ def build_funnel(data):
         'recent60dLowExcludedFromAllAdmissionGroups': True,
     }
     bottom_shape_rows = []
+    bottom_display_rows = []
+    mine_drop_codes = {x['code'] for x in dropped_by_mine}
     for r in (data.get('vcpStocks') or {}).get('bottomShapeWatch') or []:
-        if not (r.get('eligible') or r.get('qualificationStatus') in ('eligible', 'pending')):
-            continue
-        if r.get('yearHighExcluded') or (r.get('patternEvidence') or {}).get('yearHighExcluded'):
+        # 前端详细观察直接读取bottomShapeWatch，排雷/新低必须在写回展示列表之前过滤。
+        if r['code'] in mine_codes:
+            if r['code'] not in mine_drop_codes:
+                dropped_by_mine.append({'code': r['code'], 'name': r['name'], 'track': 'bottom_shape',
+                                        'reason': '命中第4步重大排雷，不进入底部详细观察'})
+                mine_drop_codes.add(r['code'])
             continue
         recent_low_gate = _recent_low_for_item(r)
         if recent_low_gate.get('recentNewLow'):
@@ -4496,6 +4501,12 @@ def build_funnel(data):
                 dropped_by_recent_low.append({'code': r['code'], 'name': r['name'],
                                               'source': 'bottom_shape_final_guard', **recent_low_gate})
                 recent_low_drop_codes.add(r['code'])
+            continue
+        # 非正式资格和一年高位详细说明保留；只有重大排雷与近期60日新低是全展示硬门。
+        bottom_display_rows.append(r)
+        if not (r.get('eligible') or r.get('qualificationStatus') in ('eligible', 'pending')):
+            continue
+        if r.get('yearHighExcluded') or (r.get('patternEvidence') or {}).get('yearHighExcluded'):
             continue
         concept_sectors = stock_concepts.get(r['code'], [])
         linkage = assess_stock_linkage(
@@ -4517,7 +4528,10 @@ def build_funnel(data):
             'classicNote': r.get('classicNote'), 'classicComponents': r.get('classicComponents'),
             'conceptSectors': concept_sectors, **linkage,
             'futureDataUsed': False})
-    # 同池ECI与底部积聚只改变观察层排序，不增删股票、不补造形态。
+    # 写回前端实际读取的详细观察列表；联动本身不增删股票，排雷/新低硬门优先。
+    vcp_block['bottomShapeWatch'] = bottom_display_rows
+    vcp_block['bottomShapeWatchCount'] = len(bottom_display_rows)
+    vcp_block['droppedByMine'] = dropped_by_mine
     bottom_shape_rows.sort(key=lambda r: (-(r.get('admissionScore')
                                             if r.get('admissionScore') is not None
                                             else r.get('classicScore') or 0), r['code']))
