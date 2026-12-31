@@ -49,7 +49,8 @@ type VcpDisplayCollection = NonNullable<FundData['vcpStocks']> & {
 type VcpTrackRow = Pick<VcpDisplayItem,
   'code' | 'track' | 'reserveReasons' | 'patternQuality' | 'patternLabel' | 'chipShadow' |
   'smartMoneyPosDays' | 'moneyConfirmation' | 'sectorLinkTier' | 'sectorLinkLabel' | 'sectorLinkReason' |
-  'conceptSectors' | 'matchedCoreSectors' | 'matchedWatchSectors' | 'resonanceSector'
+  'conceptSectors' | 'matchedCoreSectors' | 'matchedWatchSectors' | 'resonanceSector' |
+  'preLinkAdmissionScore' | 'admissionScore' | 'eciLinkScore' | 'bottomValidationScore' | 'linkageEvidence'
 >;
 
 const TREND_ICONS: Record<string, typeof TrendingUp> = {
@@ -116,8 +117,13 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
   const fnHook = data.funnel;
   const lcAll = fnHook?.lifecycleAll || {};
   const lcL1 = fnHook?.lifecycleL1 || {};
-  const step2Sel = new Set<string>(
-    (((fnHook?.steps || []).find((s) => s.key === 'sector')?.rows) || []).map((r: any) => r.sector)
+  const step2 = (fnHook?.steps || []).find((s) => s.key === 'sector');
+  const step2Sel = new Set<string>((step2?.rows || []).map((r: any) => r.sector));
+  const step2Early = new Set<string>(
+    (step2?.observationRows || []).filter((r: any) => r.earlyScan).map((r: any) => r.sector)
+  );
+  const alignedEciBySector = new Map<string, any>(
+    (data.eciUniverse?.items || []).map((item) => [item.sector, item])
   );
   const LC_CLS: Record<string, string> = {
     '积聚期': 'bg-teal-500', '启动期': 'bg-orange-500', '主升期': 'bg-red-500',
@@ -131,6 +137,9 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
       <>
         {step2Sel.has(name) && (
           <Badge className="ml-1 text-[9px] h-4 px-1 border-0 bg-orange-500 text-white" title="总览漏斗第2步入选板块">←第2步入选</Badge>
+        )}
+        {step2Early.has(name) && (
+          <Badge className="ml-1 text-[9px] h-4 px-1 border-0 bg-sky-600 text-white" title="扫描榜吸筹/低位关注已提前进入第2步观察层；不升级核心、不产生共振">←提前资金</Badge>
         )}
         {lc && lc !== '半路' && (
           <Badge className={`ml-1 text-[9px] h-4 px-1 border-0 text-white ${LC_CLS[lc] || 'bg-slate-300'}`}
@@ -172,6 +181,11 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
       matchedCoreSectors: it.matchedCoreSectors || linked?.matchedCoreSectors,
       matchedWatchSectors: it.matchedWatchSectors || linked?.matchedWatchSectors,
       resonanceSector: it.resonanceSector || linked?.resonanceSector,
+      preLinkAdmissionScore: it.preLinkAdmissionScore ?? linked?.preLinkAdmissionScore,
+      admissionScore: it.admissionScore ?? linked?.admissionScore,
+      eciLinkScore: it.eciLinkScore ?? linked?.eciLinkScore,
+      bottomValidationScore: it.bottomValidationScore ?? linked?.bottomValidationScore,
+      linkageEvidence: it.linkageEvidence || linked?.linkageEvidence,
     };
   };
   const admittedPatterns = (items: VcpDisplayItem[]) => items.filter(formalPatternDisplayable)
@@ -248,6 +262,12 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
         <span className="text-sm font-bold">① 第2步 · 圈板块工具</span>
         <span className="text-orange-700/80">今日能投 / 扫描榜 / 底部观察池 / ECI 统计与筛选——配合总览第2步「圈板块」使用</span>
         <a href="#eci-quadrant" className="text-orange-600 underline decoration-dotted">ECI 四象限图在「板块」栏目 ↗</a>
+        {data.eciUniverse && (
+          <span className="w-full text-[10px] text-cyan-700" title={data.eciUniverse.note}>
+            同池ECI：行业 {data.eciUniverse.coverage.industryReady}/{data.eciUniverse.coverage.industryTotal} · 大概念 {data.eciUniverse.coverage.conceptReady}/{data.eciUniverse.coverage.conceptTotal}；个股排序权重 ECI ±6，底部验证 +2/+4，不改入选资格
+            {data.eciUniverse.stale && `；历史日期 ${data.eciUniverse.trade_date} ≠ 资金榜 ${data.eciUniverse.expectedDate}，本次同池横截面分停用，一级母行业旁证保留`}
+          </span>
+        )}
       </div>
 
       {/* 今日能投板块（数据依据：bottomWatch × ECI × 资金节奏 × 扫描榜）；层级服从：窗口关闭时标灰降级 */}
@@ -328,6 +348,11 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                       <td className="py-1.5 font-medium text-slate-700">
                         {it.tier === 'core' && <span title="⭐低位核心信号（距60日高点回撤≥3%且近20日涨幅≤10%）">⭐</span>}
                         {it.sector}{funnelBadges(it.sector)}
+                        {alignedEciBySector.get(it.sector)?.eci != null && (
+                          <span className="ml-1 text-[9px] text-cyan-600" title={data.eciUniverse?.note}>
+                            ECI {alignedEciBySector.get(it.sector).eci}·{alignedEciBySector.get(it.sector).adjustment >= 0 ? '+' : ''}{alignedEciBySector.get(it.sector).adjustment}
+                          </span>
+                        )}
                         {it.histLow && <span className="ml-1 text-[9px] text-green-600" title={`🟢历史低位：一年分位 ${it.histPct}%（≤30%）或距250日高点 ${it.distHigh250}%（回撤≥20%）`}>🟢历史低位</span>}
                         {it.lowVol && <span className="ml-1 text-[9px] text-indigo-500" title="缩量：近5日均额/前5日均额<0.8">缩量</span>}
                       </td>
@@ -462,6 +487,11 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                             <td className="py-1.5 font-medium text-slate-700">
                               <span className={`mr-1 text-[9px] rounded px-1 ${it.sectorType === '概念' ? 'bg-violet-100 text-violet-700' : 'bg-cyan-100 text-cyan-700'}`}>{it.sectorType || '行业'}</span>
                               {it.sector}{funnelBadges(it.sector)}
+                              {alignedEciBySector.get(it.sector)?.eci != null && (
+                                <span className="ml-1 text-[9px] text-cyan-600" title="与第2步同池ECI；用于对应个股的排序加减分">
+                                  ECI {alignedEciBySector.get(it.sector).eci}
+                                </span>
+                              )}
                               {it.dualConfirm && (
                                 <span className="ml-1 text-[9px] bg-amber-100 text-amber-700 rounded px-1 font-bold">双确认</span>
                               )}
@@ -1131,9 +1161,12 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                                     {it.classicLabel}·{it.classicScore}
                                   </span>
                                 )}
-                                {it.rotationPenalty > 0 && it.admissionScore != null && (
-                                  <span title={`${it.rotationPenaltyEvidence?.note || ''}\n${it.rotationPenaltyEvidence?.rule || ''}`} className="inline-block ml-1 rounded border border-rose-200 bg-rose-50 px-1 py-0.5 text-[9px] font-semibold text-rose-700">
-                                    入选{it.admissionScore}·轮动-{it.rotationPenalty}
+                                {(it.rotationPenalty > 0 || it.eciLinkScore != null || it.bottomValidationScore > 0) && it.admissionScore != null && (
+                                  <span title={`${it.rotationPenaltyEvidence?.note || ''}\n${it.rotationPenaltyEvidence?.rule || ''}\n${it.linkageEvidence?.rule || '同池ECI与底部验证只改排序，不改入选资格'}`} className={`inline-block ml-1 rounded border px-1 py-0.5 text-[9px] font-semibold ${it.rotationPenalty > 0 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-cyan-200 bg-cyan-50 text-cyan-700'}`}>
+                                    入选{it.admissionScore}
+                                    {it.rotationPenalty > 0 && `·轮动-${it.rotationPenalty}`}
+                                    {it.eciLinkScore != null && `·ECI${it.eciLinkScore >= 0 ? '+' : ''}${it.eciLinkScore}`}
+                                    {it.bottomValidationScore > 0 && `·积聚+${it.bottomValidationScore}`}
                                   </span>
                                 )}
                                 <span className="inline-block ml-1 align-middle"><ChipShadowBadge chip={it.chipShadow} /></span>
@@ -1296,6 +1329,13 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                           {w.qualificationLabel}
                         </Badge>
                         <ChipShadowBadge chip={w.chipShadow} showRank={false} />
+                        {(w.eciLinkScore != null || (w.bottomValidationScore ?? 0) > 0) && (
+                          <Badge variant="outline" className="text-[9px] h-4 px-1.5 border-cyan-200 bg-cyan-50 text-cyan-700" title={w.linkageEvidence?.rule}>
+                            {w.admissionScore != null ? `验证排序${w.admissionScore}·` : ''}
+                            {w.eciLinkScore != null && `ECI${w.eciLinkScore >= 0 ? '+' : ''}${w.eciLinkScore}`}
+                            {(w.bottomValidationScore ?? 0) > 0 && `·积聚+${w.bottomValidationScore}`}
+                          </Badge>
+                        )}
                       </div>
                       <p className="mt-1 text-[10px] text-slate-600">{patternEvidenceText(w.patternEvidence)}</p>
                       <p className="mt-1 text-[10px] font-semibold text-amber-700">

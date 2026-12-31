@@ -433,6 +433,11 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                     </Badge>
                                   </button>
                                 )}
+                                {r.eciAligned?.eci != null && (
+                                  <Badge variant="outline" className="text-[9px] h-4 px-1 border-cyan-200 bg-cyan-50 text-cyan-700 flex-shrink-0" title={`第2步同池ECI ${r.eciAligned.eci}；排序加减${r.eciAligned.adjustment}，样本${r.eciAligned.sampleDays}日`}>
+                                    ECI {r.eciAligned.eci}·{r.eciAligned.adjustment >= 0 ? '+' : ''}{r.eciAligned.adjustment}
+                                  </Badge>
+                                )}
                                 {r.rotation && (
                                   <Badge className={`text-[9px] h-4 px-1 border-0 flex-shrink-0 text-white ${
                                     r.rotation.overheat ? 'bg-rose-600' : r.rotation.phase === '中段' ? 'bg-amber-500' : 'bg-emerald-500'
@@ -482,6 +487,8 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                                       >{r.sector}</button>
                                       <Badge variant="outline" className={`text-[9px] h-4 px-1 ${r.sectorType === '概念' ? 'border-purple-200 text-purple-700' : 'border-slate-200 text-slate-600'}`}>{r.sectorType || '行业'}</Badge>
                                       <Badge variant="outline" className="text-[9px] h-4 px-1 border-sky-200 text-sky-700">观察联动</Badge>
+                                      {r.earlyScan && <Badge className="text-[9px] h-4 px-1 border-0 bg-sky-600 text-white" title="来自扫描榜吸筹中/低位关注；只提前观察，等待原严格核心门">提前资金·{r.scanEvidence?.status}</Badge>}
+                                      {r.eciAligned?.eci != null && <Badge variant="outline" className="text-[9px] h-4 px-1 border-cyan-200 text-cyan-700" title="与第2步、个股形态共用同一行业/概念目录">ECI {r.eciAligned.eci}</Badge>}
                                       {r.lifecycle && r.lifecycle !== '半路' && <Badge className="text-[9px] h-4 px-1 border-0 bg-slate-400 text-white">{r.lifecycle}</Badge>}
                                       {r.pattern && <Badge className="text-[9px] h-4 px-1 border-0 bg-indigo-400 text-white" title={r.patternEvidence}>{r.pattern}·缩量{(r.volRatio ?? 0).toFixed(2)}</Badge>}
                                       {r.shortRisk && <Badge className="text-[9px] h-4 px-1 border-0 bg-amber-500 text-white" title={r.shortRisk.note}>短线/过热仅提示</Badge>}

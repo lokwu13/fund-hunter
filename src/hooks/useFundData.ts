@@ -134,6 +134,27 @@ export interface ChipShadowMeta {
   rule: string;
 }
 
+export interface AlignedEciItem {
+  sector: string;
+  sectorType: '行业' | '概念';
+  parent?: string | null;
+  parentEci?: number | null;
+  sampleDays: number;
+  status: 'ready' | 'pending';
+  eci: number | null;
+  adjustment: number | null;
+}
+
+export interface StockLinkageEvidence {
+  model: 'stock_sector_eci_bottom_v1';
+  scoreAvailable: boolean;
+  rule: string;
+  industry?: ({ sector: string; eci: number; delta: number; source: string } | null);
+  concept?: ({ sector: string; eci: number; delta: number; source: string } | null);
+  conceptStatus: 'ready' | 'pending' | 'no_membership';
+  bottom?: ({ sector: string; both: boolean; bonus: number; streakDays?: number | null } | null);
+}
+
 export interface StockItem {
   name: string;
   code: string;
@@ -826,6 +847,12 @@ export interface FundData {
       patternEvidence: import('../sections/patternEvidence').PatternEvidence;
       recent60dLowGate?: Recent60dLowGate;
       chipShadow?: ChipShadowEvidence;
+      conceptSectors?: string[];
+      preLinkAdmissionScore?: number | null;
+      admissionScore?: number | null;
+      eciLinkScore?: number | null;
+      bottomValidationScore?: number;
+      linkageEvidence?: StockLinkageEvidence;
     }>;
     items: Array<{
       code: string;
@@ -839,7 +866,11 @@ export interface FundData {
       patternQuality?: 'strict' | 'low_vol_tight' | 'fixed_base' | 'bottom_reversal' | 'qualified' | 'fuzzy';
       patternLabel?: string;
       classicScore?: number;
+      preLinkAdmissionScore?: number | null;
       admissionScore?: number | null;
+      eciLinkScore?: number | null;
+      bottomValidationScore?: number;
+      linkageEvidence?: StockLinkageEvidence;
       rotationPenalty?: number;
       rotationPenaltyEvidence?: {
         dominantSector: string;
@@ -1015,6 +1046,15 @@ export interface FundData {
         volX?: number | null; big: boolean; ann: boolean;
       }>;
     }>;
+  };
+  eciUniverse?: {
+    trade_date: string;
+    expectedDate: string;
+    stale: boolean;
+    model: 'sector_universe_eci_v1';
+    note: string;
+    coverage: { industryReady: number; industryTotal: number; conceptReady: number; conceptTotal: number };
+    items: AlignedEciItem[];
   };
   eciSubsectors?: {
     trade_date: string;

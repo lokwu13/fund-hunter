@@ -3943,6 +3943,8 @@ def build_funnel(data):
     """
     hist = _load_sector_history()
     from bottom_concepts import cached_stock_concepts
+    from funnel_linkage import (EARLY_SCAN_STATUSES, aligned_eci_delta,
+                                assess_stock_linkage, build_aligned_eci)
     stock_concepts = cached_stock_concepts(
         _load_json_cache(SECTOR_CROWDING_CACHE_PATH, {}) or {})
     flows = {i['name']: i for i in (data.get('sectorFlows') or {}).get('items') or []}
@@ -3952,6 +3954,7 @@ def build_funnel(data):
         'industryCount': len(industry_names), 'conceptCount': len(concept_names),
         'industries': sorted(industry_names), 'concepts': sorted(concept_names),
         'sharedNames': sorted(industry_names & concept_names),
+        'referenceDate': str((data.get('sectorFlows') or {}).get('trade_date') or ''),
         'source': '板块大栏目 sectorFlows 行业 ∪ conceptSectors 概念',
     }
     sector_types = {name: '行业' for name in industry_names}
@@ -3970,6 +3973,28 @@ def build_funnel(data):
     scan_map = {i['sector']: i for i in (data.get('sectorScan') or {}).get('items') or []}
     for item in list(bw_map.values()) + list(scan_map.values()):
         sector_types.setdefault(item['sector'], item.get('sectorType') or '行业')
+    # 第2步目录就是ECI联动目录；原31个一级行业ECI保留，不另造一套股票池。
+    aligned_eci, eci_aligned_map = build_aligned_eci(
+        hist, sector_universe, sector_types, data.get('eciData'), SECTOR_TO_L1)
+    data['eciUniverse'] = aligned_eci
+    sector_universe['eciCoverage'] = aligned_eci['coverage']
+
+    def _eci_aligned(name):
+        item = eci_aligned_map.get(name) or {}
+        score = item.get('eci')
+        return {'sector': name, 'sectorType': item.get('sectorType') or sector_types.get(name),
+                'eci': score, 'adjustment': aligned_eci_delta(score),
+                'parent': item.get('parent'), 'parentEci': item.get('parentEci'),
+                'sampleDays': item.get('sampleDays') or 0,
+                'status': item.get('status') or 'pending'}
+
+    def _scan_evidence(name):
+        item = scan_map.get(name) or {}
+        if not item:
+            return None
+        return {k: item.get(k) for k in ('status', 'score', 'consecutiveDays', 'netInflow1d',
+                                         'netInflow5d', 'pct5d', 'tier', 'histPct', 'lowVol')}
+
     mine_codes = {m['code'] for m in (data.get('mineWatch') or {}).get('items') or []}
     # 第3步最终防线：即使用户数据块来自旧缓存，也重新用日K核验60日新低。
     vcp_cache_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -4145,6 +4170,11 @@ def build_funnel(data):
             reason = f"{sc.get('status')}：连续净流入{sc.get('consecutiveDays')}天，近5日{sc.get('netInflow5d')}亿"
         eci_parent = SECTOR_TO_L1.get(n, n) if sector_type == '行业' else n
         eci_bonus = eci_by_parent.get(eci_parent) if sector_type == '行业' else None
+        eci_aligned = _eci_aligned(n)
+        scan_evidence = _scan_evidence(n)
+        flow_priority = round(((sc or {}).get('score') or 0) / 20.0
+                              + (4 if bw and bw.get('both') else 2 if bw else 0)
+                              + (eci_aligned.get('adjustment') or 0), 1)
         step2_rows.append({'sector': n, 'sectorType': sector_type,
                            'lifecycle': lc, 'reason': reason, 'leaders': leaders,
                            'dual': bool(bw and bw.get('both')),
@@ -4155,9 +4185,12 @@ def build_funnel(data):
                                          'label': rot_map[n]['label']} if n in rot_map else None),
                            'smart': dict(smart_l2[n], proxy=(n != smart_l2[n]['l1'])) if n in smart_l2 else None,
                            'eciBonus': ({'parent': eci_parent, 'parentEci': eci_bonus['parentEci'],
-                                         'subs': eci_bonus['subs'][:3]} if eci_bonus else None)})
-    # 轮动过热一票降权：排序沉底（其余保持原名序），不否决（2026-09-29 用户口径）
-    step2_rows.sort(key=lambda r: (1 if (r.get('rotation') or {}).get('overheat') else 0, r['sector']))
+                                         'subs': eci_bonus['subs'][:3]} if eci_bonus else None),
+                           'eciAligned': eci_aligned, 'scanEvidence': scan_evidence,
+                           'earlyScan': False, 'flowPriorityScore': flow_priority})
+    # 过热仍一票沉底；同层由扫描榜提前资金、底部双档与同池ECI共同排序，不改核心资格。
+    step2_rows.sort(key=lambda r: (1 if (r.get('rotation') or {}).get('overheat') else 0,
+                                   -(r.get('flowPriorityScore') or 0), r['sector']))
     flow_date = str((data.get('sectorFlows') or {}).get('trade_date') or '')
     core_sectors = {r['sector'] for r in step2_rows}
     for row in step2_rows:
@@ -4173,6 +4206,9 @@ def build_funnel(data):
                  if r.get('sector')} if axes_same_date else {}
     watch_map = {}
 
+    scan_date = str((data.get('sectorScan') or {}).get('trade_date') or '')
+    scan_same_date = not (flow_date and scan_date) or flow_date == scan_date
+
     def _watch_row(name):
         sp = sp_map.get(name)
         flow = flows.get(name) or {}
@@ -4182,7 +4218,8 @@ def build_funnel(data):
                 'lifecycle': lc_map.get(name), 'tier': 'watch', 'linkEligible': False,
                 'tradeDate': flow_date, 'pattern': (sp or {}).get('pattern'),
                 'volRatio': (sp or {}).get('volRatio'), 'patternEvidence': (sp or {}).get('evidence'),
-                'watchReasons': [], 'leaders': [],
+                'watchReasons': [], 'leaders': [], 'earlyScan': False,
+                'eciAligned': _eci_aligned(name), 'scanEvidence': _scan_evidence(name),
                 'evidence': {'sectorFlows': {'tradeDate': flow_date, 'net20': flow.get('net20'),
                                              'net10': flow.get('net10')}},
             }
@@ -4191,6 +4228,16 @@ def build_funnel(data):
     for dropped in dropped2:
         row = _watch_row(dropped['sector'])
         row['watchReasons'].append(f"原严格门掉落：{dropped['why']}")
+    # 扫描榜的“吸筹中/低位关注”是第2步的提前资金信号；只入观察层，绝不产生核心共振。
+    for name, scan in scan_map.items():
+        if name in core_sectors or not scan_same_date or scan.get('status') not in EARLY_SCAN_STATUSES:
+            continue
+        row = _watch_row(name)
+        row['earlyScan'] = True
+        row['evidence']['sectorScan'] = {'tradeDate': scan_date, **_scan_evidence(name)}
+        row['watchReasons'].append(
+            f"扫描榜提前资金：{scan.get('status')}·连续净流入{scan.get('consecutiveDays')}天"
+            f"·近5日{scan.get('netInflow5d')}亿；等待原严格核心门")
     for name in all_sectors:
         if name in core_sectors:
             continue
@@ -4228,7 +4275,11 @@ def build_funnel(data):
                 'overheat': bool(rotation.get('overheat')),
                 'note': '短线轴/轮动仅作过热与节奏风险，不单独升级核心'}
         row['reason'] = '；'.join(row['watchReasons'])
-    observation_rows.sort(key=lambda r: r['sector'])
+    observation_rows.sort(key=lambda r: (0 if r.get('earlyScan') else 1,
+                                         -((r.get('scanEvidence') or {}).get('score') or 0)
+                                         if r.get('earlyScan') else 0,
+                                         -((r.get('eciAligned') or {}).get('adjustment') or 0),
+                                         r['sector']))
     collapsed = {}
     for n, lc in lc_map.items():
         if lc not in ('积聚期', '启动期'):
@@ -4242,7 +4293,8 @@ def build_funnel(data):
             continue
         if _l1 not in lc_l1 or _lc_prio.index(_lc) < _lc_prio.index(lc_l1[_l1]):
             lc_l1[_l1] = _lc
-    lamp2 = '🟢' if step2_rows else ('🟡' if collapsed.get('主升期') or dropped2 else '🔴')
+    early_scan_rows = [r for r in observation_rows if r.get('earlyScan')]
+    lamp2 = '🟢' if step2_rows else ('🟡' if collapsed.get('主升期') or dropped2 or early_scan_rows else '🔴')
     sm_bad = [r['sector'] for r in step2_rows if (r.get('smart') or {}).get('verdict') == '❌无效']
     concl2 = (f"入选{len(step2_rows)}个：" + '、'.join(f"{r['sector']}（{r['lifecycle']}·{r['pattern']}）" for r in step2_rows)) \
         if step2_rows else (
@@ -4259,9 +4311,12 @@ def build_funnel(data):
     if observation_rows:
         concl2 += f"；观察{len(observation_rows)}个（不进入核心共振）：" + '、'.join(
             r['sector'] for r in observation_rows[:8]) + ('…' if len(observation_rows) > 8 else '')
+    if early_scan_rows:
+        concl2 += '；扫描榜提前资金' + str(len(early_scan_rows)) + '个：' + '、'.join(
+            r['sector'] for r in early_scan_rows[:5])
     guide2 = ('本步回答：主线板块是哪几个？' + concl2 + '。'
               + ('带着核心板块去第3步看个股形态（共振轨优先）' if step2_rows else '第3步共振轨为空，只能看形态观察轨')
-              + '；observationRows只作补漏，linkEligible=false')
+              + '；扫描榜吸筹/低位关注只提前进入观察层，observationRows均linkEligible=false')
 
     # ── 第3步 个股形态：共振组 / 形态观察组；原track仅保留为观察子层 ──
     # 正常items保留原展示上限；patternCandidates仅补回被每组10只上限截断的非共振候选。
@@ -4315,6 +4370,11 @@ def build_funnel(data):
         decision = _funnel_pattern_decision(it, sm_days)
         classic = _classic_pattern_assessment(it) or {}
         classic.update(_rotation_admission_assessment({**it, **classic}, sector_candidates, rot_map))
+        # 同池ECI与底部积聚只调整验证/排序分；track、cherry和共振资格沿用原判定。
+        classic.update(assess_stock_linkage(
+            industry_sector, concept_sectors, eci_aligned_map, bw_map,
+            classic_score=classic.get('classicScore'),
+            rotation_penalty=classic.get('rotationPenalty') or 0))
         cherry = decision['cherry']
         track = 'reson' if reson else ('cherry' if cherry else 'reserve')
         sector_fit = it.get('sectorFit')
@@ -4434,6 +4494,12 @@ def build_funnel(data):
                                               'source': 'bottom_shape_final_guard', **recent_low_gate})
                 recent_low_drop_codes.add(r['code'])
             continue
+        concept_sectors = stock_concepts.get(r['code'], [])
+        linkage = assess_stock_linkage(
+            r.get('sector'), concept_sectors, eci_aligned_map, bw_map,
+            classic_score=r.get('classicScore'), rotation_penalty=r.get('rotationPenalty') or 0)
+        # 写回详细观察卡片；不改变底部资格，也不在排雷/新低排除之前加分。
+        r.update({'conceptSectors': concept_sectors, **linkage})
         bottom_shape_rows.append({
             'code': r['code'], 'name': r['name'], 'sector': r.get('sector'),
             'star': bool(r.get('star')), 'inPool': bool(r.get('inPool')),
@@ -4446,9 +4512,18 @@ def build_funnel(data):
             'patternEvidence': r.get('patternEvidence'),
             'classicScore': r.get('classicScore'), 'classicLabel': r.get('classicLabel'),
             'classicNote': r.get('classicNote'), 'classicComponents': r.get('classicComponents'),
+            'conceptSectors': concept_sectors, **linkage,
             'futureDataUsed': False})
-    # 仅在底部观察层内部优先展示证据更完整的吸筹/量缩结构，不增删任何股票。
-    bottom_shape_rows.sort(key=lambda r: (-(r.get('classicScore') or 0), r['code']))
+    # 同池ECI与底部积聚只改变观察层排序，不增删股票、不补造形态。
+    bottom_shape_rows.sort(key=lambda r: (-(r.get('admissionScore')
+                                            if r.get('admissionScore') is not None
+                                            else r.get('classicScore') or 0), r['code']))
+    vcp_block['linkagePolicy'] = {
+        'model': 'stock_sector_eci_bottom_v1', 'eciRange': [-6, 6],
+        'industryWeight': 0.6, 'conceptWeight': 0.4,
+        'bottomSingleBonus': 2, 'bottomDualBonus': 4,
+        'admissionChanged': False, 'resonanceChanged': False,
+        'note': '行业60%+最强概念40%；底部单档+2/双档+4，均不重复累计，只作验证与排序。'}
     # 底部观察也可能新增排除记录，写回时以最终去重名单为准。
     vcp_block['droppedByRecent60dLow'] = dropped_by_recent_low[:100]
     vcp_block['droppedByRecent60dLowCount'] = len(dropped_by_recent_low)
@@ -4469,7 +4544,8 @@ def build_funnel(data):
               'fixed_base仅标固定区间收缩，不升精选；底部反转VCP须三段20%/12%/9%上限内收紧、完整底部资金与估值确认，永远只入储备；日线未严格多头再标瑕疵且不得进入无瑕疵共振。'
               '板块中性/偏弱只影响sectorLink说明，不隐藏形态，也不作为重大排雷。'
               + RECENT_60D_LOW_RULE + '历史不足只标待核验，不冒充通过；固定个股和高股息独立榜不适用此形态门。'
-              '重大排雷股全组硬排除。bottomShapeRows只保留底部资格合格/待核验且未命中一年高位门和近期60日新低门者，其余详细观察仍保留；资格合格不等于即时买点。')
+              '重大排雷股全组硬排除。bottomShapeRows只保留底部资格合格/待核验且未命中一年高位门和近期60日新低门者，其余详细观察仍保留；资格合格不等于即时买点。'
+              '同池ECI按行业60%与最强概念40%加减分，底部积聚单档+2/双档+4；均只改排序和证据展示，不放宽形态、共振、资金完整性或排雷。')
 
     # ── 第4步 排雷（范围=第2步核心/观察龙头∪第3步入围及被排除者∪持仓观察股）──
     scope = {l['code'] for r in step2_rows + observation_rows for l in r['leaders'] if l.get('code')} \
