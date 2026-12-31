@@ -19,11 +19,15 @@ BOTTOM_CONCEPT_EXTRA_NAMES = [
 
 
 def ensure_bottom_concept_members(pro, trade_date):
-    """返回 {展示名: [股票代码]}；成分映射随vcp_cache回写，每周五刷新补充池。
+    """返回 {展示名: [真实A股代码]}；修复旧海外/停更代码并保留来源审计。
 
     不改concepts/concepts_done/leaders等既有形态监测字段，避免扩大原15概念形态池。
+    原15个展示概念优先复用oversold_concept_members已核验的活跃A股指数；其余概念
+    仍按ths_index真实解析。所有成分统一过滤非A股并去重，海外指数不得贡献A股资金。
     """
     import vcp_preview as vcp
+    from oversold_concept_members import (MIN_CONCEPT_MEMBERS, OVERSOLD_CONCEPT_SOURCES,
+                                          ensure_oversold_concept_members, is_real_a_share_code)
 
     c = vcp.load_cache()
     if not c.get('ths_index'):
@@ -32,14 +36,28 @@ def ensure_bottom_concept_members(pro, trade_date):
         vcp.save_cache(c)
     index_names = c.get('ths_index') or {}
     members_cache = c.setdefault('ths_members', {})
+    core_names = {x.get('name') for x in c.get('concepts') or []}
+    repair_names = core_names & set(OVERSOLD_CONCEPT_SOURCES)
+    repaired, repair_errors = ensure_oversold_concept_members(
+        pro, trade_date, c, save_cache=vcp.save_cache, names=repair_names)
+    c['oversoldConceptMembers'] = repaired
+    c['oversoldConceptMemberErrors'] = repair_errors
 
-    # code优先复用既有概念的真实映射；其余名称必须经ths_index解析，不猜代码。
+    # 展示名不变，但底层指数必须是有真实A股成分的活跃代码；旧代码留作审计。
     specs = []
     used_codes = set()
     for concept in c.get('concepts') or []:
-        name, code = concept.get('name'), concept.get('code')
+        name, legacy_code = concept.get('name'), concept.get('code')
+        record = repaired.get(name) or {}
+        code = record.get('code') or legacy_code
+        if record.get('members'):
+            members_cache[code] = list(record['members'])
         if name and code and code not in used_codes:
-            specs.append({'name': name, 'code': code, 'indexName': concept.get('name')})
+            specs.append({'name': name, 'code': code,
+                          'indexName': record.get('indexName') or concept.get('name'),
+                          'legacyCode': legacy_code if legacy_code != code else None,
+                          'memberSource': record.get('source'),
+                          'memberAsOf': record.get('asOf')})
             used_codes.add(code)
     source_names = list(vcp.CONCEPT_HEAT_UNIVERSE_NAMES) + BOTTOM_CONCEPT_EXTRA_NAMES
     for name in source_names:
@@ -59,12 +77,13 @@ def ensure_bottom_concept_members(pro, trade_date):
         except ValueError:
             stale = True
     friday_refresh = datetime.strptime(trade_date, '%Y%m%d').weekday() == 4
-    loaded, failed = 0, []
+    loaded, failed = 0, list(repair_errors)
+    a_members_by_code = {}
     for i, spec in enumerate(specs, 1):
         code = spec['code']
         # 原15个由fetch_vcp_watch周五刷新；补充池在周五或超过10天时刷新。
         need = code not in members_cache or (
-            code not in managed_codes and (friday_refresh or stale))
+            code not in managed_codes and not spec.get('memberSource') and (friday_refresh or stale))
         if need:
             try:
                 df = vcp.api(pro, 'ths_member', ts_code=code)
@@ -72,9 +91,11 @@ def ensure_bottom_concept_members(pro, trade_date):
             except Exception as exc:
                 failed.append(spec['name'])
                 print(f"  bottomConcept member {spec['name']} failed: {str(exc)[:100]}")
-        members = members_cache.get(code) or []
-        spec['memberCount'] = len(members)
-        if members:
+        raw_members = members_cache.get(code) or []
+        a_members = sorted({str(x).upper() for x in raw_members if is_real_a_share_code(x)})
+        a_members_by_code[code] = a_members
+        spec['memberCount'] = len(a_members)
+        if len(a_members) >= MIN_CONCEPT_MEMBERS:
             loaded += 1
         if i % 10 == 0:
             vcp.save_cache(c)
@@ -82,9 +103,9 @@ def ensure_bottom_concept_members(pro, trade_date):
     c['bottom_concepts'] = specs
     c['bottom_concept_members_date'] = trade_date
     vcp.save_cache(c)
-    out = {s['name']: list(members_cache.get(s['code']) or [])
-           for s in specs if members_cache.get(s['code'])}
-    print(f'  bottomConcept universe: {len(out)}/{len(specs)} groups with real members'
+    out = {s['name']: a_members_by_code.get(s['code']) or []
+           for s in specs if len(a_members_by_code.get(s['code']) or []) >= MIN_CONCEPT_MEMBERS}
+    print(f'  bottomConcept universe: {len(out)}/{len(specs)} groups with verified A-share members'
           + (f'；member failures: {"、".join(failed[:5])}' if failed else ''))
     return out
 
@@ -98,15 +119,18 @@ def _concept_map(concept_members):
 
 
 def cached_stock_concepts(cache):
-    """从真实THS缓存还原 {股票代码:[概念...]}；一股多概念完整保留，供漏斗联动。"""
+    """从真实THS缓存还原 {A股代码:[概念...]}；一股多概念完整保留，供漏斗联动。"""
+    from oversold_concept_members import is_real_a_share_code
+
     members = cache.get('ths_members') or {}
     out = {}
     for spec in cache.get('bottom_concepts') or []:
         name, index_code = spec.get('name'), spec.get('code')
         if not name or not index_code:
             continue
-        for stock_code in members.get(index_code) or []:
-            if stock_code:
+        for raw_code in members.get(index_code) or []:
+            stock_code = str(raw_code or '').upper()
+            if is_real_a_share_code(stock_code):
                 out.setdefault(stock_code, []).append(name)
     return {code: list(dict.fromkeys(names)) for code, names in out.items()}
 

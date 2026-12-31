@@ -892,8 +892,11 @@ def update_sector_history(pro, trade_date, concept_members=None):
             return False
         if concept_members is not None and date in concept_dates:
             concepts = day.get('concepts')
-            return isinstance(concepts, dict) and bool(concepts) \
-                and all('amt' in s for s in concepts.values())
+            expected = set(concept_members)
+            # 不能只凭“有任意概念”跳过；旧海外代码或新增展示概念缺名时必须回补。
+            return isinstance(concepts, dict) and expected.issubset(concepts) \
+                and all(isinstance(concepts.get(name), dict) and 'amt' in concepts[name]
+                        for name in expected)
         return True
     todo = [d for d in dates if d not in hist['days'] or not _day_ok(hist['days'][d], d)]
     if todo:

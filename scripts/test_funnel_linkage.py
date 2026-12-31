@@ -169,5 +169,62 @@ class FunnelLinkageIntegrationTest(unittest.TestCase):
         self.assertFalse(any('扫描榜提前资金' in x for x in concept['watchReasons']))
 
 
+class ConceptMemberRepairTest(unittest.TestCase):
+    def test_display_concepts_use_verified_active_a_share_members(self):
+        from unittest.mock import Mock
+        import bottom_concepts as bc
+
+        active_members = ['300866.SZ', '002311.SZ', '603259.SH', '601888.SH', '600276.SH']
+        repaired = {'人形机器人': {
+            'name': '人形机器人', 'indexName': '人形机器人', 'code': '886069.TI',
+            'members': active_members, 'memberCount': 5,
+            'source': 'Tushare ths_member（真实A股，公开页核验指数）', 'asOf': '20261230'}}
+        cache = {
+            'ths_index': {'未使用': '885959.TI'},
+            'concepts': [{'name': '人形机器人', 'code': '865166.TI'},
+                         {'name': 'AI算力', 'code': '885957.TI'}],
+            'ths_members': {
+                '865166.TI': ['TSLA.O'],
+                '885957.TI': ['000001.SZ', '000001.SZ', '000002.SZ', '600000.SH',
+                              '600009.SH', '688029.SH', '9995.HK'],
+            },
+        }
+        with patch('vcp_preview.load_cache', return_value=cache), \
+             patch('vcp_preview.save_cache'), \
+             patch('oversold_concept_members.ensure_oversold_concept_members', return_value=(repaired, {})):
+            out = bc.ensure_bottom_concept_members(Mock(), '20261230')
+        self.assertEqual(out['人形机器人'], sorted(active_members))
+        self.assertNotIn('9995.HK', out['AI算力'])
+        self.assertEqual(len(out['AI算力']), 5)
+        human = next(x for x in cache['bottom_concepts'] if x['name'] == '人形机器人')
+        self.assertEqual(human['code'], '886069.TI')
+        self.assertEqual(human['legacyCode'], '865166.TI')
+        linked = bc.cached_stock_concepts(cache)
+        self.assertIn('人形机器人', linked['300866.SZ'])
+        self.assertNotIn('TSLA.O', linked)
+        self.assertNotIn('9995.HK', linked)
+
+    def test_history_backfill_requires_every_expected_concept(self):
+        from unittest.mock import Mock
+        import pandas as pd
+
+        pro = Mock()
+        pro.stock_basic.return_value = pd.DataFrame([
+            {'ts_code': '000001.SZ', 'name': '样本股', 'industry': '半导体'}])
+        pro.trade_cal.return_value = pd.DataFrame([{'cal_date': '20261230'}])
+        old_hist = {'days': {'20261230': {
+            'sectors': {'半导体': {'net': 1, 'ret': 1, 'amt': 10}},
+            'concepts': {'其他': {'net': 1, 'ret': 1, 'amt': 10}},
+        }}}
+        with patch.object(ud, '_load_sector_history', return_value=old_hist), \
+             patch.object(ud, '_save_sector_history'), \
+             patch.object(ud, '_aggregate_industry_day', return_value=(
+                 {'半导体': {'net': 1, 'ret': 1, 'amt': 10}},
+                 {'预制菜': {'net': 2, 'ret': 1, 'amt': 20}})) as aggregate:
+            hist, _, _ = ud.update_sector_history(pro, '20261230', {'预制菜': ['000001.SZ']})
+        aggregate.assert_called_once()
+        self.assertIn('预制菜', hist['days']['20261230']['concepts'])
+
+
 if __name__ == '__main__':
     unittest.main()
