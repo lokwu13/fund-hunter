@@ -25,7 +25,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
 
   const myStocks = data.stocks || [];
   const holdStocks = myStocks.filter((s) => s.group === 'hold');
-  const step3ByCode = new Map((data.vcpStocks?.items || []).map((item) => [item.code, item]));
+  const step3ByCode = new Map((data.funnel?.steps.find((step) => step.key === 'vcp')?.rows || []).map((item) => [item.code, item]));
   const watchStocks = myStocks
     .filter((s) => s.group === 'watch')
     .map((s) => ({ ...s, step3: step3ByCode.get(s.code) }))
