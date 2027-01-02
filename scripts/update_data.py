@@ -3423,24 +3423,57 @@ def sync_funnel_stock_membership(pro, trade_date, data, allow_network=True):
     return audit
 
 
-def update_step3_history(data):
-    """每日记录第3步名单与历史累计；历史天数不再产生常驻资格。"""
+def update_step3_history(data, pro=None, allow_network=True, history_path=None, quote_cache_path=None):
+    """记录第3步历史、本轮连续入选日期与固定入选收盘的模拟收益。"""
     try:
+        from step3_tracking import cached_close, normalize_date, update_entry_tracking
         funnel = data.get('funnel') or {}
         steps = funnel.get('steps') or []
         s3 = next((s for s in steps if s.get('key') == 'vcp'), None)
         if s3 is None:
             return
-        td = str(funnel.get('trade_date') or '').replace('-', '')
+        td = normalize_date(funnel.get('trade_date'))
         rows = s3.get('rows') or []
-        hist = _load_json_cache(STEP3_HISTORY_PATH, {})
+        history_path = str(history_path or STEP3_HISTORY_PATH)
+        quote_cache_path = str(quote_cache_path or SECTOR_CROWDING_CACHE_PATH)
+        hist = _load_json_cache(history_path, {})
         days = hist.setdefault('days', {})
         meta = hist.setdefault('stocks', {})
+        quote_cache = _load_json_cache(quote_cache_path, {}) or {}
+        stock_daily = quote_cache.get('stock_daily') or {}
+        close_for = lambda code, date: cached_close(stock_daily, code, date)
         if td:
-            days[td] = sorted({r['code'] for r in rows if r.get('code')})
+            update_entry_tracking(hist, rows, td, close_for)
+
+        # 入选价/本期收盘有缺口时，只批量补一次真实未复权日线；不以0%代替缺失。
+        pending = [r for r in rows if (r.get('entryTracking') or {}).get('status') != 'ready']
+        if pending and td and allow_network and pro is not None:
+            try:
+                entry_dates = [normalize_date((r.get('entryTracking') or {}).get('entryDate'))
+                               for r in rows]
+                entry_dates = [d for d in entry_dates if d]
+                start_date = min(entry_dates or [td])
+                codes = sorted({r.get('code') for r in pending if r.get('code')})
+                if codes:
+                    time.sleep(API_DELAY)
+                    df = pro.daily(ts_code=','.join(codes), start_date=start_date, end_date=td)
+                    fetched = {}
+                    for _, quote in df.iterrows():
+                        code = normalize_date(quote.get('trade_date')) and quote.get('ts_code')
+                        date = normalize_date(quote.get('trade_date'))
+                        close = quote.get('close')
+                        if code and date:
+                            fetched[(code, date)] = close
+                    close_for = lambda code, date: (cached_close(stock_daily, code, date)
+                                                    if cached_close(stock_daily, code, date) is not None
+                                                    else fetched.get((code, date)))
+                    update_entry_tracking(hist, rows, td, close_for)
+            except Exception as e:
+                print(f'  Warning: 第三步入选收益行情补取失败，保留待补状态: {e}')
+
         for dd in sorted(days)[:-STEP3_HISTORY_KEEP]:
             del days[dd]
-        # 元数据与累计统计
+        # 元数据与累计统计；currentEntry已由纯追踪函数按本轮连续性维护。
         for r in rows:
             c = r.get('code')
             if not c:
@@ -3455,16 +3488,28 @@ def update_step3_history(data):
             if hits:
                 m['first'], m['last'] = hits[0], hits[-1]
         hist['note'] = ('第三步入选历史：每日记录共振轨与形态观察轨最终名单；历史累计天数仅供复盘，'
-                        '不再因累计满5日自动常驻。我的个股仅四只固定，其余随当日第3步名单进出。')
-        _save_json_cache(STEP3_HISTORY_PATH, hist)
+                        '不再因累计满5日自动常驻。entryTracking按本轮连续入选固定入选价，退出重进重新开始。')
+        _save_json_cache(history_path, hist)
         # selQualified 仅为旧数据兼容标记，前端和名单逻辑均不再使用。
         for r in rows:
             n = cnt.get(r.get('code'), 0)
             r['selDays'] = n
             r['selQualified'] = n >= STEP3_AUTO_WATCH_DAYS
+        rows_by_code = {r.get('code'): r for r in rows}
+        vcp = data.get('vcpStocks') or {}
+        for key in ('items', 'patternCandidates', 'resonanceItems', 'observationItems'):
+            for item in vcp.get(key) or []:
+                row = rows_by_code.get(item.get('code'))
+                if row is not None:
+                    item['entryTracking'] = dict(row.get('entryTracking') or {})
+                    item['selDays'] = row.get('selDays')
+        if vcp:
+            vcp['entryTrackingRule'] = hist.get('entryTrackingRule')
         if td:
-            print(f"  step3History: {td} 记录 {len(days[td])} 只（"
-                  + '、'.join(f"{r['name']}{cnt.get(r['code'], 0)}日" for r in rows) + '）')
+            ready = sum((r.get('entryTracking') or {}).get('status') == 'ready' for r in rows)
+            print(f"  step3History: {td} 记录 {len(days[td])} 只；本轮入选收益 ready={ready}，"
+                  f"待补={len(rows) - ready}")
+        return {r.get('code'): r.get('entryTracking') for r in rows if r.get('code')}
     except Exception as e:
         print(f"  Warning: update_step3_history failed (keep old): {e}")
 
@@ -13910,8 +13955,8 @@ def main():
     except Exception as e:
         print(f"  Warning: chipShadow failed (keep admission and previous evidence): {e}")
 
-    # ── 17e. 第3步历史 + 我的个股最终动态名单（历史仅复盘；退出股同步清除下游残留）──
-    update_step3_history(data)
+    # ── 17e. 第3步本轮入选收益 + 我的个股最终动态名单（退出股同步清除下游残留）──
+    update_step3_history(data, pro=pro)
     sync_funnel_stock_membership(pro, trade_date, data)
 
     # ── Metadata ──

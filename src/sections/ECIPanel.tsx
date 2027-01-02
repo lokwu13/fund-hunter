@@ -11,6 +11,7 @@ import type { FundData } from '@/hooks/useFundData';
 import { formalPatternDisplayable, patternEvidenceText, vcpBottomReversalText, vcpDailyTrendText, vcpGestationText, vcpLowVolTightText } from './patternEvidence';
 import PatternHistoryLabel from './PatternHistoryLabel';
 import ChipShadowBadge, { ChipShadowDetail } from './ChipShadowBadge';
+import { CompositeScoreBadge, EntryTrackingBadge } from './Step3RankingBadges';
 import type { ChipShadowEvidence } from '@/hooks/useFundData';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
@@ -50,7 +51,8 @@ type VcpTrackRow = Pick<VcpDisplayItem,
   'code' | 'track' | 'reserveReasons' | 'patternQuality' | 'patternLabel' | 'chipShadow' |
   'smartMoneyPosDays' | 'moneyConfirmation' | 'sectorLinkTier' | 'sectorLinkLabel' | 'sectorLinkReason' |
   'conceptSectors' | 'matchedCoreSectors' | 'matchedWatchSectors' | 'resonanceSector' |
-  'preLinkAdmissionScore' | 'admissionScore' | 'eciLinkScore' | 'bottomValidationScore' | 'linkageEvidence'
+  'preLinkAdmissionScore' | 'admissionScore' | 'eciLinkScore' | 'bottomValidationScore' | 'linkageEvidence' |
+  'compositeScore' | 'compositeRank' | 'compositeComponents' | 'compositeRule' | 'entryTracking'
 >;
 
 const TREND_ICONS: Record<string, typeof TrendingUp> = {
@@ -186,6 +188,11 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
       eciLinkScore: it.eciLinkScore ?? linked?.eciLinkScore,
       bottomValidationScore: it.bottomValidationScore ?? linked?.bottomValidationScore,
       linkageEvidence: it.linkageEvidence || linked?.linkageEvidence,
+      compositeScore: it.compositeScore ?? linked?.compositeScore,
+      compositeRank: it.compositeRank ?? linked?.compositeRank,
+      compositeComponents: it.compositeComponents || linked?.compositeComponents,
+      compositeRule: it.compositeRule || linked?.compositeRule,
+      entryTracking: it.entryTracking || linked?.entryTracking,
     };
   };
   const admittedPatterns = (items: VcpDisplayItem[]) => items.filter(formalPatternDisplayable)
@@ -197,7 +204,13 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
   const observationPatternItems = (vcpForDisplay?.observationItems
     ? admittedPatterns(vcpForDisplay.observationItems.map(decoratePattern))
     : legacyPatternItems.filter((it) => it.track !== 'reson'));
-  const patternDisplayItems = [...resonancePatternItems, ...observationPatternItems];
+  // 后端已给出跨轨道综合排名；这里不能再按共振/观察拼接而破坏全局顺序。
+  const patternDisplayItems = [...resonancePatternItems, ...observationPatternItems].sort((a, b) => {
+    const rankA = a.compositeRank ?? Number.MAX_SAFE_INTEGER;
+    const rankB = b.compositeRank ?? Number.MAX_SAFE_INTEGER;
+    if (rankA !== rankB) return rankA - rankB;
+    return (b.compositeScore ?? -1) - (a.compositeScore ?? -1);
+  });
 
   if (!eciData || !eciData.sectors || eciData.sectors.length === 0) {
     return (
@@ -1041,9 +1054,10 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
           </CardHeader>
           <CardContent>
             <div className="mb-2 flex items-center gap-2 flex-wrap text-[10px]" data-pattern-layer-summary>
+              <Badge className="bg-indigo-600 text-white border-0" title="基础入选分55% + 共振15% + 筹码15% + 资金确认10% + 无瑕疵5%；只改排序，不改资格">全局综合排序 {patternDisplayItems.length}</Badge>
               <Badge className="bg-violet-600 text-white border-0">共振组 {resonancePatternItems.length}</Badge>
               <Badge variant="outline" className="bg-slate-50 text-slate-600 border-slate-200">形态观察组 {observationPatternItems.length}</Badge>
-              <span className="text-slate-400">两组同步于总览第3步；观察不放宽形态识别，资金按形态分级；板块中性/偏弱不隐藏形态，排雷股全组排除。</span>
+              <span className="text-slate-400">跨轨道按综合分排列；入选日期与模拟收益按本轮连续入选计算；观察不放宽形态识别，排雷股全组排除。</span>
               <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-700" title={data.vcpStocks.recent60dLowRule}>
                 60日新低门·剔除 {data.vcpStocks.droppedByRecent60dLowCount ?? 0} 只
               </Badge>
@@ -1116,6 +1130,10 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
                             {it.star && <Star className="w-3 h-3 text-pink-500 inline mr-0.5 -mt-0.5" />}
                             {it.name}
                             <span className="text-[9px] text-slate-400 ml-1">{it.code}</span>
+                            <span className="mt-1 flex max-w-[230px] flex-wrap gap-1">
+                              <CompositeScoreBadge rank={it.compositeRank} score={it.compositeScore} components={it.compositeComponents} rule={it.compositeRule} />
+                              <EntryTrackingBadge tracking={it.entryTracking} />
+                            </span>
                           </td>
                           <td className="text-slate-500">
                             <span title={it.sectorLinkReason}>{it.sector}</span>

@@ -9,6 +9,7 @@ import { broadOscFor, buildFunnelStepViews, dividendDefenseText, extremeReboundA
 import { formalPatternDisplayable, patternEvidenceText, vcpBottomReversalText, vcpDailyTrendText, vcpGestationText, vcpLowVolTightText } from './patternEvidence';
 import PatternHistoryLabel from './PatternHistoryLabel';
 import ChipShadowBadge, { ChipShadowDetail } from './ChipShadowBadge';
+import { CompositeScoreBadge, EntryTrackingBadge } from './Step3RankingBadges';
 
 const GROWTH_SECTORS = new Set(['中证信息', '中证电信', '中证工业', '中证可选']);
 const DEFENSIVE_SECTORS = new Set(['中证医药', '中证消费', '中证公用', '中证能源']);
@@ -555,17 +556,23 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                       {/* 第3步：高股息仅由每个宽基自身周RSI6独立控制。 */}
                       {st.key === 'vcp' && (() => {
                         const mineCodes = new Set((data.mineWatch?.items || []).map((m) => m.code));
-                        const rows = (st.rows || []).filter((r) => formalPatternDisplayable(r) && !mineCodes.has(r.code));
-                        const reson = rows.filter((r) => r.track === 'reson');
-                        const cherry = rows.filter((r) => r.track === 'cherry');
-                        const reserve = rows.filter((r) => r.track === 'reserve');
-                        const observation = rows.filter((r) => r.track !== 'reson');
+                        const rows = (st.rows || []).filter((r) => formalPatternDisplayable(r) && !mineCodes.has(r.code))
+                          .sort((a, b) => (a.compositeRank ?? Number.MAX_SAFE_INTEGER) - (b.compositeRank ?? Number.MAX_SAFE_INTEGER)
+                            || (b.compositeScore ?? -1) - (a.compositeScore ?? -1));
+                        const resonCount = rows.filter((r) => r.track === 'reson').length;
+                        const cherryCount = rows.filter((r) => r.track === 'cherry').length;
+                        const reserveCount = rows.filter((r) => r.track === 'reserve').length;
                         const dw = data.dividendWatch;
                         const dividendBoards = (dw?.indexBoards || []).filter((board) => board.open);
                         const renderRow = (r: any) => (
                           <div key={r.code} className={`rounded-lg border px-2 py-1.5 hover:bg-slate-50 ${r.defects?.length ? 'border-amber-200 bg-amber-50/40' : 'border-transparent'} ${r.track === 'reserve' && (r.breakoutAge ?? 0) > 3 ? 'opacity-60' : ''}`}>
                             <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
                               <span className="text-xs font-semibold text-slate-800">{r.name}</span>
+                              <CompositeScoreBadge rank={r.compositeRank} score={r.compositeScore} components={r.compositeComponents} rule={r.compositeRule} />
+                              <EntryTrackingBadge tracking={r.entryTracking} />
+                              <Badge variant="outline" className={`text-[9px] h-4 px-1 ${r.track === 'reson' ? 'border-violet-200 bg-violet-50 text-violet-700' : r.track === 'cherry' ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-slate-200 text-slate-600'}`}>
+                                {r.track === 'reson' ? '共振' : r.track === 'cherry' ? '精选观察' : '储备观察'}
+                              </Badge>
                               <Badge className={`text-[10px] h-[18px] px-1.5 border-0 ${
                                 r.pattern === '杯柄型' ? 'bg-violet-500 text-white' :
                                 r.pattern === 'VCP收缩型' ? 'bg-orange-500 text-white' : 'bg-slate-500 text-white'
@@ -643,18 +650,14 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                             <div className={winClosed ? 'opacity-60 grayscale' : ''}>
                               {data.vcpStocks?.chipShadow?.enabled && (
                                 <p className="px-2 pb-1 text-[9px] text-teal-700" title={data.vcpStocks.chipShadow.rule}>
-                                  筹码影子试行第 {data.vcpStocks.chipShadow.trialTradingDays} 个交易日：A {data.vcpStocks.chipShadow.coverage.ready} / B {data.vcpStocks.chipShadow.coverage.partial} / 中性 {data.vcpStocks.chipShadow.coverage.insufficient}；入围、共振、经典分与排雷均不变。
+                                  筹码样本第 {data.vcpStocks.chipShadow.trialTradingDays} 个交易日：A {data.vcpStocks.chipShadow.coverage.ready} / B {data.vcpStocks.chipShadow.coverage.partial} / 不足 {data.vcpStocks.chipShadow.coverage.insufficient}；结论分已纳入综合排序，入围、共振、经典分与排雷均不变。
                                 </p>
                               )}
-                              <p className="text-[10px] font-semibold text-violet-700 px-2">共振组 {reson.length}（资格与高亮不变；筹码仅在同层试行排序）</p>
-                              {reson.length > 0 ? reson.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}
-                              <details open className="rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1.5">
-                                <summary className="cursor-pointer text-[10px] font-semibold text-slate-600">形态观察组 {observation.length}（板块未共振也可展示；形态识别不放宽，资金按形态分级）</summary>
-                                <p className="mt-1 text-[9px] text-slate-500">精选与储备均为观察子层；重大排雷股不在本组。近20个交易日（约一个月）内任一日盘中最低价严格跌破此前60日低点者，共振、精选、储备及底部反转统一排除；等于前低不算。观察原因与形态瑕疵分别展示。</p>
-                                <p className="text-[10px] font-semibold text-amber-700 px-2 pt-1 border-t border-slate-100">精选子层 {cherry.length}</p>
-                                {cherry.length > 0 ? cherry.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}
-                                <p className="text-[10px] font-semibold text-slate-600 px-2 pt-1 border-t border-slate-100">储备子层 {reserve.length}</p>
-                                <div className="mt-1 space-y-1">{reserve.length > 0 ? reserve.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}</div>
+                              <details open className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-2 py-1.5" data-step3-composite-list>
+                                <summary className="cursor-pointer text-[10px] font-semibold text-indigo-700">全局综合排序 {rows.length} 只（共振 {resonCount} · 精选观察 {cherryCount} · 储备观察 {reserveCount}）</summary>
+                                <p className="mt-1 text-[9px] text-indigo-700">基础入选分55% + 共振15% + 筹码15% + 资金确认10% + 无瑕疵5%；筹码不足时剔除该项权重并重归一。只改排序，不改任何资格与硬门。</p>
+                                <p className="mt-1 text-[9px] text-slate-500">入选日期按本轮连续入选计算，退出重进重新开始；模拟收益=最新完整交易日未复权收盘÷入选日未复权收盘-1，不含分红、手续费和滑点。近20个交易日内任一日严格跌破此前60日低点者仍统一排除。</p>
+                                <div className="mt-1 space-y-1">{rows.length > 0 ? rows.map(renderRow) : <p className="text-[11px] text-slate-400 px-2">无</p>}</div>
                               </details>
                             </div>
                             {(st.bottomShapeRows || []).length > 0 && (

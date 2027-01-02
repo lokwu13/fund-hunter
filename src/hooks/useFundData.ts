@@ -63,6 +63,29 @@ export interface Recent60dLowGate {
   reason: string;
 }
 
+export interface CompositeScoreComponent {
+  key: 'base' | 'resonance' | 'chip' | 'money' | 'clean';
+  label: string;
+  available: boolean;
+  score: number | null;
+  weight: number;
+  effectiveWeight: number;
+  contribution: number | null;
+  note: string;
+}
+
+export interface EntryTracking {
+  entryDate: string | null;
+  entryClose: number | null;
+  currentDate: string | null;
+  currentClose: number | null;
+  returnPct: number | null;
+  tradingDays: number;
+  status: 'ready' | 'pending_entry_close' | 'pending_current_close';
+  historyLimited: boolean;
+  priceBasis: string;
+}
+
 export interface ChipShadowEvidence {
   shadow: true;
   admissionImpact: false;
@@ -885,6 +908,12 @@ export interface FundData {
       chipBaselineRank?: number;
       chipShadowRank?: number;
       chipRankDelta?: number;
+      compositeScore?: number | null;
+      compositeRank?: number;
+      compositeComponents?: CompositeScoreComponent[];
+      compositeRule?: string;
+      entryTracking?: EntryTracking;
+      selDays?: number;
       classicLabel?: '经典度高' | '经典度较高' | '经典度一般' | '瑕疵参考';
       classicNote?: string;
       classicComponents?: Array<{

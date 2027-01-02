@@ -7,7 +7,7 @@ const pct = (value?: number | null) => value == null ? '—' : `${signed(value)}
 export function chipShadowText(chip: ChipShadowEvidence, showRank = true) {
   return [
     `筹码结论：${chip.summaryScore == null ? '样本不足·不评分' : `${chip.summaryScore}/100·${chip.summaryLabel}`}·置信度${chip.confidence}`,
-    `原始分 ${signed(chip.score)}（仅用于影子排序）；0～100 结论分以 50 为中性，越高代表持续集中证据越强`,
+    `原始分 ${signed(chip.score)}（旧影子排序审计）；0～100 结论分纳入综合排序，以 50 为中性，越高代表持续集中证据越强`,
     chip.dispersionCapped ? '两年账户趋势扩散：其他正项已封顶0，不允许拉成正分' : '',
     `两年趋势 ${chip.trendScore}/8；当前水平 ${chip.levelScore}/4；持续确认 ${chip.persistenceScore}/3；大宗 ${signed(chip.blockScore)}；股本 ${signed(chip.capitalScore)}`,
     `股东户数累计 ${pct(chip.holderChangePct)}；户均自由流通股 ${pct(chip.avgFreeShareChangePct)}；当前自身历史分位 ${chip.currentOwnPercentile ?? '—'}%`,
@@ -68,8 +68,8 @@ function HolderSparkline({ chip }: { chip: ChipShadowEvidence }) {
 export function ChipShadowDetail({ chip, showRank = true }: { chip?: ChipShadowEvidence | null; showRank?: boolean }) {
   if (!chip) return null;
   const rankText = chip.status === 'insufficient'
-    ? (showRank ? '样本不足不排序' : '样本不足·不评分/不排序')
-    : (showRank ? `原第${chip.baselineRank}→影子第${chip.shadowRank}` : '仅展示结论·不改底部纳入与顺序');
+    ? (showRank ? '样本不足·综合排序剔除筹码权重' : '样本不足·不评分/不排序')
+    : (showRank ? `旧排序第${chip.baselineRank}→影子第${chip.shadowRank}（审计）·结论分已纳入综合排序` : '仅展示结论·不改底部纳入与顺序');
   return (
     <details className="mt-1 rounded border border-teal-100 bg-teal-50/40 px-2 py-1" onClick={(event) => event.stopPropagation()}>
       <summary className="cursor-pointer text-[10px] font-medium text-teal-800">

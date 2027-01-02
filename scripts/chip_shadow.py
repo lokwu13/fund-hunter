@@ -354,7 +354,7 @@ def score_chip(code, stock, as_of, sector=None):
     if errors and confidence == 'A':
         confidence = 'B'
     neutral = confidence == 'C'
-    # 结论分仅用于阅读：0~100，50=中性；原始分继续用于影子排序，避免改变试行结果。
+    # 0~100结论分进入全局综合排序；原始分与旧影子排序保留作审计。
     summary_score = None if neutral else round(50 + (total / 18 * 50 if total >= 0 else total / 8 * 50))
     summary_label = ('样本不足' if neutral else
                      '高度集中' if summary_score >= 80 else
@@ -366,8 +366,8 @@ def score_chip(code, stock, as_of, sector=None):
         'shadow': True, 'admissionImpact': False, 'score': None if neutral else round(total, 1),
         'scoreForSort': 0 if neutral else round(total, 1),
         'summaryScore': summary_score, 'summaryLabel': summary_label,
-        'summaryConclusion': ('样本不足，不给出结论分且不参与排序' if neutral else
-                              f'{summary_label}｜结论分{summary_score}/100；原始分{total:+g}，仅用于影子排序'),
+        'summaryConclusion': ('样本不足，不给出结论分；综合排序剔除筹码权重并重归一' if neutral else
+                              f'{summary_label}｜结论分{summary_score}/100；原始分{total:+g}，结论分纳入综合排序'),
         'status': 'insufficient' if neutral else ('partial' if confidence == 'B' else 'ready'),
         'confidence': confidence, 'trendScore': trend_score, 'levelScore': level_score,
         'persistenceScore': persistence_score, 'blockScore': block_score, 'capitalScore': capital_score,
@@ -386,10 +386,10 @@ def score_chip(code, stock, as_of, sector=None):
         'block': block, 'capital': capital, 'holders': series[-12:],
         'qualityWarnings': list(errors.values()),
         'levelNote': '当前水平仅用个股自身历史分位；行业横截面尚未达到可信样本，不伪作行业排名',
-        'note': ('样本不足，评分中性且不参与排序' if neutral else
+        'note': ('样本不足，综合排序剔除筹码权重并重归一' if neutral else
                  ('两年账户趋势扩散，其他正项已封顶0；' if dispersion_capped else '')
                  + f'两年趋势{trend_score}/8 + 当前水平{level_score}/4 + 持续确认{persistence_score}/3 '
-                 f'+ 大宗{block_score:+g} + 股本{capital_score:+g}；仅影子排序，不影响入围'),
+                 f'+ 大宗{block_score:+g} + 股本{capital_score:+g}；结论分纳入综合排序，不影响入围'),
         'source': SOURCE, 'sector': sector,
     }
     return result
@@ -467,7 +467,10 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
         row['chipBaselineRank'] = baseline_rank[code]
         row['chipShadowRank'] = shadow_rank[code]
         row['chipRankDelta'] = chip['rankDelta']
-    step['rows'] = shadow
+    # 旧影子排名继续保留作审计；最终展示改为跨轨道、跨形态的全局综合排序。
+    from stock_ranking import RULE as COMPOSITE_RULE, apply_composite_ranking
+    composite = apply_composite_ranking(rows, baseline_rank=shadow_rank)
+    step['rows'] = composite
     item_map = {}
     for key in ('items', 'patternCandidates', 'resonanceItems', 'observationItems'):
         for item in vcp.get(key) or []:
@@ -478,11 +481,10 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
         row = rows_by_code.get(code)
         if row is None:
             continue
-        item['chipShadow'] = row['chipShadow']
-        item['chipBaselineRank'] = row['chipBaselineRank']
-        item['chipShadowRank'] = row['chipShadowRank']
-        item['chipRankDelta'] = row['chipRankDelta']
-    # 底部观察仅附结论，不参与影子排名，也不改变其纳入条件、经典分与原顺序。
+        for field in ('chipShadow', 'chipBaselineRank', 'chipShadowRank', 'chipRankDelta',
+                      'compositeScore', 'compositeComponents', 'compositeRank', 'compositeRule'):
+            item[field] = row.get(field)
+    # 底部观察仅附结论，不参与综合排名，也不改变其纳入条件、经典分与原顺序。
     bottom_chips = {}
     for index, row in enumerate(bottom_rows):
         code = row['code']
@@ -498,9 +500,9 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
         if chip is not None:
             row['chipShadow'] = dict(chip)
     if vcp:
-        vcp['resonanceItems'] = [item_map[row['code']] for row in shadow
+        vcp['resonanceItems'] = [item_map[row['code']] for row in composite
                                  if row.get('track') == 'reson' and row['code'] in item_map]
-        vcp['observationItems'] = [item_map[row['code']] for row in shadow
+        vcp['observationItems'] = [item_map[row['code']] for row in composite
                                    if row.get('track') != 'reson' and row['code'] in item_map]
         history = _load(history_path, {'version': 1, 'startedAt': as_of, 'days': {}})
         history.setdefault('days', {})[as_of] = {
@@ -510,11 +512,12 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
                 'confidence': row['chipShadow']['confidence'],
                 'baselineRank': row['chipBaselineRank'], 'shadowRank': row['chipShadowRank'],
                 'rankDelta': row['chipRankDelta'],
-            } for row in shadow
+                'compositeScore': row.get('compositeScore'), 'compositeRank': row.get('compositeRank'),
+            } for row in composite
         }
         for old in sorted(history['days'])[:-45]:
             del history['days'][old]
-        history['note'] = '筹码影子试行：每日保留原排序与影子排序，不记录任何入围资格变化。'
+        history['note'] = '每日保留原排序、筹码影子排序及全局综合排序，不记录任何入围资格变化。'
         _save(history_path, history)
         def coverage(chip_rows):
             return {
@@ -530,13 +533,20 @@ def update_chip_shadow(pro, data, as_of, classic_sort_key=None, track_rank=None,
             'coverage': counts, 'bottomCoverage': bottom_counts,
             'admissionChanged': False, 'classicScoreChanged': False,
             'resonanceChanged': False, 'bottomAdmissionChanged': False, 'bottomOrderChanged': False,
+            'compositeRankingChanged': True, 'compositeRule': COMPOSITE_RULE,
             'source': SOURCE,
             'rule': ('两年股东户数稳健趋势0~8 + 自身户均自由流通股历史分位0~4 + 持续性0~3 '
-                     '+ 大宗-3~+2 + 股本-5~+1；仅在同轨道/瑕疵/形态/资金层内试行排序。'
-                     '不足6个披露点或覆盖不足时为中性；行业横截面未达可信样本，不参与本版评分。'),
+                     '+ 大宗-3~+2 + 股本-5~+1；筹码结论分纳入全局综合排序。'
+                     '不足6个披露点或覆盖不足时剔除筹码权重并重归一，不补中性分；'
+                     '行业横截面未达可信样本，不参与本版评分。'),
         }
         vcp['chipShadow'] = meta
+        vcp['compositeRanking'] = {
+            'enabled': True, 'tradeDate': as_of, 'rule': COMPOSITE_RULE,
+            'admissionChanged': False, 'resonanceChanged': False, 'hardGatesChanged': False,
+        }
         vcp.setdefault('displayPolicy', {})['chipShadow'] = meta['rule']
+        vcp['displayPolicy']['compositeRanking'] = COMPOSITE_RULE
         vcp['displayPolicy']['chipBottomWatch'] = '底部价格结构观察只展示同一筹码结论与证据，不改变纳入条件、经典形态分或原有顺序。'
         data.setdefault('dataSources', {})['chipShadow'] = {
             'source': SOURCE, 'lastUpdate': as_of, 'freq': '日更拉取，披露日更新实际分数',
