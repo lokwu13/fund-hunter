@@ -275,7 +275,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                     {st.n}
                   </div>
                   <Card
-                    className={`${lampBorder(st.lamp)} shadow-sm ${winClosed && st.n > 0 && st.key !== 'vcp' ? 'opacity-60 grayscale' : ''} ${navFor(st.key) ? 'cursor-pointer hover:shadow-md transition-shadow' : ''}`}
+                    className={`${lampBorder(st.lamp)} shadow-sm ${navFor(st.key) ? 'cursor-pointer hover:shadow-md transition-shadow' : ''}`}
                     onClick={navFor(st.key)}
                   >
                     <CardContent className="p-4">
@@ -647,7 +647,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                         );
                         return (
                           <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                            <div className={winClosed ? 'opacity-60 grayscale' : ''}>
+                            <div>
                               {data.vcpStocks?.chipShadow?.enabled && (
                                 <p className="px-2 pb-1 text-[9px] text-teal-700" title={data.vcpStocks.chipShadow.rule}>
                                   筹码样本第 {data.vcpStocks.chipShadow.trialTradingDays} 个交易日：A {data.vcpStocks.chipShadow.coverage.ready} / B {data.vcpStocks.chipShadow.coverage.partial} / 不足 {data.vcpStocks.chipShadow.coverage.insufficient}；结论分已纳入综合排序，入围、共振、经典分与排雷均不变。

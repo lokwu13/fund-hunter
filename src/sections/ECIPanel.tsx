@@ -283,9 +283,9 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
         )}
       </div>
 
-      {/* 今日能投板块（数据依据：bottomWatch × ECI × 资金节奏 × 扫描榜）；层级服从：窗口关闭时标灰降级 */}
+      {/* 今日能投板块（数据依据：bottomWatch × ECI × 资金节奏 × 扫描榜）；关窗仅提示观察，高分与高亮保持原色 */}
       {data.actionableSectors && (
-        <Card id="actionable-eci" className={`border-emerald-300 shadow-sm ${data.longWindow?.window === 'closed' ? 'opacity-60 grayscale' : ''}`}>
+        <Card id="actionable-eci" className={`border-emerald-300 shadow-sm`}>
           <CardContent className="p-3">
             <div className="flex items-center gap-2 mb-1.5 flex-wrap">
               <span className="text-xs font-bold text-emerald-700">🎯 今日能投板块</span>
@@ -1020,7 +1020,7 @@ export default function ECIPanel({ data, highlightSector }: ECIPanelProps) {
 
       {/* 形态精扫（原个股 VCP 精扫，2026-10-01 多形态并列：VCP收缩/杯柄/平台整理/旗形整理；上证50∪中证500∪沪深300∪科创50∪创业板50∪中证1000 池） */}
       {data.vcpStocks && (
-        <Card className={`border-violet-200 shadow-sm ${data.longWindow?.window === 'closed' ? 'opacity-60 grayscale' : ''}`}>
+        <Card className={`border-violet-200 shadow-sm`}>
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <CardTitle className="text-sm font-bold flex items-center gap-2">
