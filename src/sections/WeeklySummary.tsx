@@ -25,8 +25,12 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
 
   const myStocks = data.stocks || [];
   const holdStocks = myStocks.filter((s) => s.group === 'hold');
-  const watchStocks = myStocks.filter((s) => s.group === 'watch');
-  // 我的个股直接消费后端最终名单：固定三只 + 当日第3步动态股；退出股不再灰态常驻。
+  const step3ByCode = new Map((data.vcpStocks?.items || []).map((item) => [item.code, item]));
+  const watchStocks = myStocks
+    .filter((s) => s.group === 'watch')
+    .map((s) => ({ ...s, step3: step3ByCode.get(s.code) }))
+    .sort((a, b) => (a.step3?.compositeRank ?? Number.MAX_SAFE_INTEGER) - (b.step3?.compositeRank ?? Number.MAX_SAFE_INTEGER));
+  // 观察股直接复用第3步综合分和全局排名；未入围者保持原顺序且不伪造高分。
   const myETFs = data.myETF || [];
   const sectors = data.sectorCommentary || [];
 
@@ -846,7 +850,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {watchStocks.map((s) => (
-                  <div key={s.code} className="bg-white border border-slate-200 rounded-lg px-3 py-2 shadow-sm" data-membership={s.membership}>
+                  <div key={s.code} className="bg-white border border-slate-200 rounded-lg px-3 py-2 shadow-sm" data-membership={s.membership} data-watch-code={s.code} data-step3-rank={s.step3?.compositeRank}>
                     <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                       <span className="text-sm font-semibold text-slate-800 truncate">{s.name}</span>
                       {s.industry && (
@@ -858,6 +862,7 @@ export default function WeeklySummary({ onNavigate }: WeeklySummaryProps) {
                              title={s.membership === 'fixed' ? '用户指定固定保留，不受漏斗进出影响' : `当日第3步入围且未被第4步排雷；历史累计${s.auto?.days ?? 0}日${s.auto?.since ? `，首次${s.auto.since}` : ''}；次日未入围即退出`}>
                         {s.membership === 'fixed' ? '固定' : `漏斗动态${s.auto?.days ? `·累计${s.auto.days}日` : ''}`}
                       </Badge>
+                      <CompositeScoreBadge rank={s.step3?.compositeRank} score={s.step3?.compositeScore} components={s.step3?.compositeComponents} rule={s.step3?.compositeRule} />
                     </div>
                     <div className="flex items-end justify-between mt-0.5">
                       <span className="text-[10px] text-slate-400">{s.code}{s.quoteDate ? ` · ${s.quoteDate}` : ''}</span>
