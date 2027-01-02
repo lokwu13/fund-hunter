@@ -38,6 +38,7 @@ function shortDate(value?: string | null) {
 export function EntryTrackingBadge({ tracking }: { tracking?: EntryTracking | null }) {
   if (!tracking?.entryDate) return null;
   const ready = tracking.status === 'ready' && tracking.returnPct != null;
+  const firstDay = tracking.entryDate === tracking.currentDate;
   const positive = (tracking.returnPct ?? 0) > 0;
   const negative = (tracking.returnPct ?? 0) < 0;
   const returnLabel = ready
@@ -51,10 +52,11 @@ export function EntryTrackingBadge({ tracking }: { tracking?: EntryTracking | nu
       variant="outline"
       data-entry-date={tracking.entryDate}
       data-entry-return={tracking.returnPct ?? undefined}
-      title={`本轮连续入选，退出后重进会重新开始；同日重复更新不重置。\n入选日 ${tracking.entryDate}；收益截至 ${tracking.currentDate ?? '—'}；已记录 ${tracking.tradingDays} 个入选交易日。\n${tracking.priceBasis}${tracking.historyLimited ? '\n早期名单为历史记录还原，覆盖范围有限。' : ''}`}
-      className={`h-4 px-1 text-[9px] font-semibold ${!ready ? 'border-slate-200 bg-slate-50 text-slate-500' : positive ? 'border-red-200 bg-red-50 text-red-700' : negative ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600'}`}
+      data-entry-first-day={firstDay ? 'true' : undefined}
+      title={`本轮连续入选，退出后重进会重新开始；同日重复更新不重置。\n入选日 ${tracking.entryDate}；收益截至 ${tracking.currentDate ?? '—'}；已记录 ${tracking.tradingDays} 个入选交易日。\n${firstDay ? '今日为本轮入选首日，使用明亮高亮；次日起恢复普通配色。\n' : ''}${tracking.priceBasis}${tracking.historyLimited ? '\n早期名单为历史记录还原，覆盖范围有限。' : ''}`}
+      className={`h-4 px-1 text-[9px] font-semibold ${firstDay ? 'border-amber-400 bg-amber-300 text-amber-950 shadow-sm' : !ready ? 'border-slate-200 bg-slate-50 text-slate-500' : positive ? 'border-red-200 bg-red-50 text-red-700' : negative ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600'}`}
     >
-      {shortDate(tracking.entryDate)}入选·{priceLabel}·{returnLabel}
+      {firstDay ? '首日·' : ''}{shortDate(tracking.entryDate)}入选·{priceLabel}·{returnLabel}
     </Badge>
   );
 }
